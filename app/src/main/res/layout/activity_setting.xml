@@ -151,9 +151,12 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content">
 
+                    <!-- v2.0.16: tombol Facebook GONE sementara — provider
+                         Facebook belum dikonfigurasi di proyek Firebase baru. -->
                     <Button
                         android:layout_gravity="center_horizontal"
                         android:id="@+id/login_button"
+                        android:visibility="gone"
                         android:layout_width="230dp"
                         android:layout_height="50dp"
                         android:background="@drawable/btn_facebook"

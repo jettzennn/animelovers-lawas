@@ -19,6 +19,7 @@ Memeriksa:
 Keluar 0 bila tidak ada ERROR, 1 bila ada.
 Referensi library (media3-ui) di-allowlist: exo_icon_*.
 """
+import json
 import re
 import subprocess
 import sys
@@ -583,10 +584,10 @@ if not re.search(r"SPLASH_DELAY_MS\s*=\s*0L", _constants):
         "Splash 2 detik dipotong)"
     )
 _app_gradle = (ROOT / "app" / "build.gradle.kts").read_text(encoding="utf-8")
-if not re.search(r"versionCode\s*=\s*20\b", _app_gradle):
-    errors.append("app/build.gradle.kts: versionCode wajib 20 untuk v2.0.15")
-if '"2.0.15"' not in _app_gradle:
-    errors.append('app/build.gradle.kts: versionName wajib "2.0.15"')
+if not re.search(r"versionCode\s*=\s*21\b", _app_gradle):
+    errors.append("app/build.gradle.kts: versionCode wajib 21 untuk v2.0.16")
+if '"2.0.16"' not in _app_gradle:
+    errors.append('app/build.gradle.kts: versionName wajib "2.0.16"')
 
 # ---------- 14. Gerbang v2.0.5 — state error Detail (temuan Minor Cari Bug) ----------
 # Detail gagal (belum ada data) WAJIB menampilkan state error MENETAP +
@@ -1445,13 +1446,13 @@ if "-keepattributes Signature" not in _proguard:
         "proguard-rules.pro: guard R8 (keepattributes Signature) wajib "
         "ada — v2.0.7 item 14–16 tidak boleh menyentuh guard"
     )
-if not re.search(r"versionCode\s*=\s*20\b", _app_gradle):
+if not re.search(r"versionCode\s*=\s*21\b", _app_gradle):
     errors.append(
-        "app/build.gradle.kts: versionCode wajib 20 untuk v2.0.15"
+        "app/build.gradle.kts: versionCode wajib 21 untuk v2.0.16"
     )
-if '"2.0.15"' not in _app_gradle:
+if '"2.0.16"' not in _app_gradle:
     errors.append(
-        'app/build.gradle.kts: versionName wajib "2.0.15"'
+        'app/build.gradle.kts: versionName wajib "2.0.16"'
     )
 
 # 18p. DITULIS ULANG di v2.0.8 (item 3): 451/404/410 fail-fast via
@@ -1965,12 +1966,12 @@ for _h in ("versionName", "Build.MODEL", "Build.VERSION.RELEASE"):
             "(v2.0.9 item 7)"
         )
 
-# 20h. Versi: §13d + §18o naik ke 20 / "2.0.15" (re-assert — gerbang
+# 20h. Versi: §13d + §18o naik ke 21 / "2.0.16" (re-assert — gerbang
 #      versi harus lolos SETELAH bump; pola v2.0.8: §13d ikut naik).
-if not re.search(r"versionCode\s*=\s*20\b", _app_gradle):
-    errors.append("app/build.gradle.kts: versionCode wajib 20 untuk v2.0.15")
-if '"2.0.15"' not in _app_gradle:
-    errors.append('app/build.gradle.kts: versionName wajib "2.0.15"')
+if not re.search(r"versionCode\s*=\s*21\b", _app_gradle):
+    errors.append("app/build.gradle.kts: versionCode wajib 21 untuk v2.0.16")
+if '"2.0.16"' not in _app_gradle:
+    errors.append('app/build.gradle.kts: versionName wajib "2.0.16"')
 
 # 20i (DIPERKUAT v2.0.10 — O-3 Cari Bug v2.0.9): cek pada teks yang
 #      sudah dibuang string/komentarnya (strip_kotlin) — baris yang
@@ -2398,7 +2399,7 @@ try:
 except Exception:
     warnings.append("verify.py §22b: git tidak bisa dijalankan — tidak bisa memastikan google-services.json tidak terindeks")
 
-# 22c. (DIPERBARUI v2.0.15) Gradle: versionCode 20 / "2.0.15";
+# 22c. (DIPERBARUI v2.0.16) Gradle: versionCode 21 / "2.0.16";
 #      BOM 32.7.0 + config-ktx + installations-ktx + auth-ktx +
 #      play-services-auth + facebook-login; plugin google-services
 #      4.4.0. Larangan v2.0.11 atas firebase-auth/play-services-auth/
@@ -2407,10 +2408,10 @@ except Exception:
 _ks_app_gradle = (ROOT / "app" / "build.gradle.kts").read_text(encoding="utf-8")
 _ks_root_gradle = (ROOT / "build.gradle.kts").read_text(encoding="utf-8")
 _ks_toml = (ROOT / "gradle" / "libs.versions.toml").read_text(encoding="utf-8")
-if "versionCode = 20" not in _ks_app_gradle:
-    errors.append("app/build.gradle.kts: versionCode wajib 20 (v2.0.15)")
-if 'versionName = "2.0.15"' not in _ks_app_gradle:
-    errors.append('app/build.gradle.kts: versionName wajib "2.0.15" (v2.0.15)')
+if "versionCode = 21" not in _ks_app_gradle:
+    errors.append("app/build.gradle.kts: versionCode wajib 21 (v2.0.16)")
+if 'versionName = "2.0.16"' not in _ks_app_gradle:
+    errors.append('app/build.gradle.kts: versionName wajib "2.0.16" (v2.0.16)')
 for _ks_dep in (
     "firebase.bom",
     "firebase.config.ktx",
@@ -2749,12 +2750,12 @@ if '"32.7.0"' not in _lg_toml:
         "(v2.0.12 #1)"
     )
 
-# 23b. Versi 20 / "2.0.15" (re-assert §22c — gerbang versi harus
+# 23b. Versi 21 / "2.0.16" (re-assert §22c — gerbang versi harus
 #      lolos SETELAH bump).
-if "versionCode = 20" not in _lg_gradle:
-    errors.append("app/build.gradle.kts: versionCode wajib 20 (v2.0.15)")
-if 'versionName = "2.0.15"' not in _lg_gradle:
-    errors.append('app/build.gradle.kts: versionName wajib "2.0.15" (v2.0.15)')
+if "versionCode = 21" not in _lg_gradle:
+    errors.append("app/build.gradle.kts: versionCode wajib 21 (v2.0.16)")
+if 'versionName = "2.0.16"' not in _lg_gradle:
+    errors.append('app/build.gradle.kts: versionName wajib "2.0.16" (v2.0.16)')
 
 # 23c. FirebaseAuthRepository: signInWithCredential untuk kedua
 #      provider (Google + Facebook) + signOut membersihkan Prefs
@@ -3097,11 +3098,11 @@ if "isEcchiUnlocked()" not in _lg_home_kt:
         "(v2.0.13 #2)"
     )
 
-# 24c. Versi 20 / "2.0.15".
-if "versionCode = 20" not in _lg_gradle:
-    errors.append("app/build.gradle.kts: versionCode wajib 20 (v2.0.15)")
-if 'versionName = "2.0.15"' not in _lg_gradle:
-    errors.append('app/build.gradle.kts: versionName wajib "2.0.15" (v2.0.15)')
+# 24c. Versi 21 / "2.0.16".
+if "versionCode = 21" not in _lg_gradle:
+    errors.append("app/build.gradle.kts: versionCode wajib 21 (v2.0.16)")
+if 'versionName = "2.0.16"' not in _lg_gradle:
+    errors.append('app/build.gradle.kts: versionName wajib "2.0.16" (v2.0.16)')
 
 # 24d. (a) App Secret TIDAK ada di repo (re-assert §23g); (b) token di
 #      strings.xml BUKAN App ID (pemeriksaan kewarasan — token dan App
@@ -3208,11 +3209,11 @@ _nt_heading_xml = _nt_read(
     RES / "layout" / "item_schedule_heading.xml", "item_schedule_heading.xml",
 )
 
-# 25a. Versi 20 / "2.0.15" (naik dari 19 / "2.0.14" di v2.0.15).
-if "versionCode = 20" not in _nt_gradle:
-    errors.append("app/build.gradle.kts: versionCode wajib 20 (v2.0.15)")
-if 'versionName = "2.0.15"' not in _nt_gradle:
-    errors.append('app/build.gradle.kts: versionName wajib "2.0.15" (v2.0.15)')
+# 25a. Versi 21 / "2.0.16" (naik dari 20 / "2.0.15" di v2.0.16).
+if "versionCode = 21" not in _nt_gradle:
+    errors.append("app/build.gradle.kts: versionCode wajib 21 (v2.0.16)")
+if 'versionName = "2.0.16"' not in _nt_gradle:
+    errors.append('app/build.gradle.kts: versionName wajib "2.0.16" (v2.0.16)')
 
 # 25b. Endpoint + model + cache jadwal (PRD §B1 — v2.0.15: sumber
 #      diganti total ke API Animekompi v11).
@@ -3603,11 +3604,11 @@ _nf_transport = _nt_read(
     "AnimekompiTransport.kt",
 )
 
-# 26a. Versi 20 / "2.0.15" (re-assert §25a).
-if "versionCode = 20" not in _nt_gradle:
-    errors.append("app/build.gradle.kts: versionCode wajib 20 (v2.0.15 §26a)")
-if 'versionName = "2.0.15"' not in _nt_gradle:
-    errors.append('app/build.gradle.kts: versionName wajib "2.0.15" (v2.0.15 §26a)')
+# 26a. Versi 21 / "2.0.16" (re-assert §25a).
+if "versionCode = 21" not in _nt_gradle:
+    errors.append("app/build.gradle.kts: versionCode wajib 21 (v2.0.16 §26a)")
+if 'versionName = "2.0.16"' not in _nt_gradle:
+    errors.append('app/build.gradle.kts: versionName wajib "2.0.16" (v2.0.16 §26a)')
 
 # 26b. Endpoint v11 + transport baru + cache jadwal + poster base URL.
 if 'ANIMEKOMPI_BASE_URL = "https://v11.animekompi.sbs/"' not in _nf_const:
@@ -4072,6 +4073,247 @@ for _banned in ("Video tidak tersedia", "Putar lewat website"):
             f'Frasa terlarang "{_banned}" ditemukan di kode/nilai string — '
             "DILARANG selamanya (PRD §27e)"
         )
+
+# 28. Gerbang Migrasi Firebase (v2.0.16) — PRD v2.0.16 Bagian C.
+#     28a versi, 28b config baru (project ID + paket), 28c diff kode = 0
+#     vs 554d013, 28d Remote Config proyek baru (MANUAL — catatan konsol),
+#     28e ukuran APK rilis (diukur Deploy dari artefak CI).
+
+# 28a. versionCode = 21 / versionName = "2.0.16" di app/build.gradle.kts.
+if "versionCode = 21" not in _nt_gradle:
+    errors.append(
+        'app/build.gradle.kts: versionCode wajib 21 (v2.0.16, PRD §28a)'
+    )
+if 'versionName = "2.0.16"' not in _nt_gradle:
+    errors.append(
+        'app/build.gradle.kts: versionName wajib "2.0.16" (PRD §28a)'
+    )
+
+# 28b. Config BARU, bukan lama: project ID di app/google-services.json
+#      (worktree) BUKAN animelovers-reborn + kedua paket ada;
+#      google-services.json TIDAK BOLEH terindeks git (re-assert).
+_gs_path = ROOT / "app" / "google-services.json"
+if not _gs_path.exists():
+    errors.append(
+        "app/google-services.json tidak ada di worktree — tukar dengan "
+        "file BARU dari proyek Firebase baru (PRD §28b)"
+    )
+else:
+    try:
+        _gs = json.loads(_gs_path.read_text(encoding="utf-8"))
+    except Exception as _gs_e:
+        errors.append(
+            f"app/google-services.json bukan JSON valid: {_gs_e} (PRD §28b)"
+        )
+        _gs = None
+    if _gs is not None:
+        _gs_project = _gs.get("project_info", {}).get("project_id")
+        if _gs_project == "animelovers-reborn":
+            errors.append(
+                "app/google-services.json masih merujuk proyek LAMA "
+                "(animelovers-reborn) — tukar dengan file BARU (PRD §28b)"
+            )
+        elif _gs_project != "animelovers-revival":
+            errors.append(
+                "app/google-services.json: project_id wajib "
+                f"'animelovers-revival', dapat '{_gs_project}' (PRD §28b)"
+            )
+        _gs_pkgs = {
+            c.get("client_info", {}).get("android_client_info", {}).get(
+                "package_name"
+            )
+            for c in _gs.get("client", [])
+        }
+        for _gs_pkg in ("animelovers.rebornhd", "animelovers.rebornhd.debug"):
+            if _gs_pkg not in _gs_pkgs:
+                errors.append(
+                    f"app/google-services.json: paket {_gs_pkg} wajib ada "
+                    "(PRD §28b)"
+                )
+try:
+    _gs_ls = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "--", "app/google-services.json"],
+        capture_output=True, text=True, timeout=15,
+    )
+    if _gs_ls.returncode == 0 and _gs_ls.stdout.strip():
+        errors.append(
+            "app/google-services.json TERINDEKS git — hapus dari index "
+            "(PRD §28b)"
+        )
+    elif _gs_ls.returncode != 0:
+        warnings.append(
+            "verify.py §28b: git ls-files gagal — tidak bisa memastikan "
+            "google-services.json tidak terindeks"
+        )
+except Exception:
+    warnings.append(
+        "verify.py §28b: git tidak bisa dijalankan — tidak bisa memastikan "
+        "google-services.json tidak terindeks"
+    )
+print(
+    "CATATAN §28b: APK rilis (artefak CI) wajib mengandung project ID BARU "
+    "(animelovers-revival) — diperiksa Deploy dari APK hasil CI (unzip + "
+    "grep project id); bila masih animelovers-reborn, secret GitHub "
+    "GOOGLE_SERVICES_JSON belum diperbarui — STOP, jangan tag."
+)
+
+# 28c. Diff kode = 0 vs 554d013 (v2.0.15) — SATU-SATUNYA perubahan yang
+#      diizinkan di luar google-services.json (git-ignored): versi di
+#      app/build.gradle.kts + tombol Facebook GONE di activity_setting.xml
+#      + gerbang §28 ini sendiri di tools/verify.py.
+def _fd_diff_vs_2015(paths):
+    """stdout git diff 554d013 untuk path-path itu; None bila git/basis
+    tidak bisa dijalankan (pemanggil mengubah jadi warning)."""
+    try:
+        _ok = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet",
+             "554d013^{commit}"],
+            capture_output=True, text=True, timeout=15,
+        )
+        if _ok.returncode != 0:
+            return None
+        _r = subprocess.run(
+            ["git", "-C", str(ROOT), "diff", "554d013", "--"] + paths,
+            capture_output=True, text=True, timeout=15,
+        )
+        if _r.returncode != 0:
+            return None
+        return _r.stdout
+    except Exception:
+        return None
+
+
+def _fd_changed_lines(diff_text):
+    """Baris +/- dari diff (tanpa header +++/---), sudah di-strip;
+    baris kosong dibuang."""
+    _out = []
+    for _line in diff_text.splitlines():
+        if _line.startswith(("+++", "---")):
+            continue
+        if _line.startswith(("+", "-")):
+            _body = _line[1:].strip()
+            if _body:
+                _out.append(_body)
+    return _out
+
+
+_fd_guard_paths = [
+    "app/src",
+    "app/build.gradle.kts",
+    "tools/verify.py",
+]
+_fd_diff = _fd_diff_vs_2015(_fd_guard_paths)
+if _fd_diff is None:
+    warnings.append(
+        "verify.py §28c: git diff vs 554d013 gagal — tidak bisa memastikan "
+        "diff kode = 0"
+    )
+else:
+    _fd_names = subprocess.run(
+        ["git", "-C", str(ROOT), "diff", "--name-only", "554d013", "--"]
+        + _fd_guard_paths,
+        capture_output=True, text=True, timeout=15,
+    )
+    _fd_allowed = {
+        "app/build.gradle.kts",
+        "app/src/main/res/layout/activity_setting.xml",
+        "tools/verify.py",
+    }
+    _fd_changed = (
+        set(_fd_names.stdout.split()) if _fd_names.returncode == 0 else set()
+    )
+    _fd_forbidden = _fd_changed - _fd_allowed
+    if _fd_forbidden:
+        errors.append(
+            "Diff vs 554d013 mengandung file di luar yang diizinkan "
+            f"({sorted(_fd_forbidden)}) — v2.0.16 hanya boleh mengubah "
+            "versi + tombol Facebook + gerbang §28 (PRD §28c)"
+        )
+    # build.gradle.kts: hanya baris versi yang boleh berubah.
+    _fd_gradle_diff = _fd_diff_vs_2015(["app/build.gradle.kts"])
+    if _fd_gradle_diff:
+        for _line in _fd_changed_lines(_fd_gradle_diff):
+            if "versionCode" not in _line and "versionName" not in _line:
+                errors.append(
+                    "app/build.gradle.kts: diff vs 554d013 hanya boleh "
+                    f"mengubah versi ({_line} — PRD §28c)"
+                )
+                break
+    # activity_setting.xml: hanya penyembunyian tombol Facebook.
+    _fd_setting_diff = _fd_diff_vs_2015(
+        ["app/src/main/res/layout/activity_setting.xml"]
+    )
+    if _fd_setting_diff:
+        _fd_setting_keys = (
+            "android:visibility", "v2.0.16", "Facebook", "Firebase",
+            "<!--", "-->", "GONE",
+        )
+        for _line in _fd_changed_lines(_fd_setting_diff):
+            if not any(_k in _line for _k in _fd_setting_keys):
+                errors.append(
+                    "activity_setting.xml: diff vs 554d013 hanya boleh "
+                    "menyembunyikan tombol Facebook "
+                    f"({_line} — PRD §28c)"
+                )
+                break
+    # tools/verify.py: hanya penambahan di dalam blok §28 ini + baris
+    # import json + bump pin versi lama (20/"2.0.15" → 21/"2.0.16":
+    # gerbang versi lama WAJIB ikut naik tiap versi — kalau tidak,
+    # verify.py tidak akan pernah hijau di versi baru).
+    # CATATAN: marker akhir region memakai "\n# ---..." karena string
+    # "# ---------- Laporan ----------" juga muncul DI DALAM baris kode
+    # _fd_end sendiri (find tanpa newline akan berhenti di baris itu).
+    _fd_verify_diff = _fd_diff_vs_2015(["tools/verify.py"])
+    if _fd_verify_diff:
+        _fd_pin_keys = ("versionCode", "versionName", '"2.0.15"', '"2.0.16"')
+        _fd_removed = [
+            _l for _l in _fd_verify_diff.splitlines()
+            if _l.startswith("-") and not _l.startswith("---")
+            and _l[1:].strip()
+            and not any(_k in _l for _k in _fd_pin_keys)
+        ]
+        if _fd_removed:
+            errors.append(
+                "tools/verify.py: diff vs 554d013 tidak boleh menghapus "
+                f"baris di luar bump pin versi ({_fd_removed[:2]} — PRD §28c)"
+            )
+        _fd_text = (ROOT / "tools" / "verify.py").read_text(encoding="utf-8")
+        _fd_start = _fd_text.find("# 28. Gerbang Migrasi Firebase")
+        _fd_end = _fd_text.find("\n# ---------- Laporan ----------")
+        _fd_region = (
+            _fd_text[_fd_start:_fd_end]
+            if _fd_start >= 0 and _fd_end > _fd_start else ""
+        )
+        for _line in _fd_changed_lines(_fd_verify_diff):
+            if _line == "import json":
+                continue
+            if any(_k in _line for _k in _fd_pin_keys):
+                continue
+            if _line not in _fd_region:
+                errors.append(
+                    "tools/verify.py: baris yang ditambah di luar blok §28 "
+                    f"({_line} — PRD §28c)"
+                )
+                break
+
+# 28d. Remote Config proyek baru — GATE MANUAL (diperiksa Orkestrator dari
+#      catatan konsol, bukan script): 4 parameter ada; kill_switch = false;
+#      kill_message terisi; kill_expiry_date kosong; kill_exempt_ids berisi
+#      ID HP utama Faygo SAJA. Proyek Jettz3nime TIDAK disentuh.
+print(
+    "CATATAN §28d (MANUAL): Remote Config proyek BARU wajib ter-publish "
+    "dengan kill_switch=false, kill_message terisi, kill_expiry_date "
+    "kosong, kill_exempt_ids = ID HP utama SAJA — diperiksa Orkestrator "
+    "dari catatan konsol (bukan script)."
+)
+
+# 28e. Ukuran APK rilis ≤ 8.000.000 byte — DIUKUR DEPLOY dari artefak
+#      Release CI, BUKAN oleh verify.py dan BUKAN dari debug.apk.
+#      Target "1 MB" TIDAK ADA di gate mana pun.
+print(
+    "CATATAN §28e: ukuran APK rilis (≤ 8.000.000 byte) diukur Deploy dari "
+    "artefak CI sebelum tag Release dibuat — bukan oleh verify.py."
+)
 
 # ---------- Laporan ----------
 
