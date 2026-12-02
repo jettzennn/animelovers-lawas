@@ -14,6 +14,7 @@ import animelovers.rebornhd.R
 import animelovers.rebornhd.app
 import animelovers.rebornhd.data.api.RateLimitException
 import animelovers.rebornhd.data.model.SankaDetail
+import animelovers.rebornhd.data.repo.PlayerRepository
 import animelovers.rebornhd.data.repo.SankaRepository
 import animelovers.rebornhd.databinding.ActivityDetailBinding
 import animelovers.rebornhd.ui.BaseActivity
@@ -21,6 +22,7 @@ import animelovers.rebornhd.ui.adapter.EpisodeAdapter
 import animelovers.rebornhd.ui.adapter.HistoryDetailAdapter
 import animelovers.rebornhd.ui.adapter.loadPoster
 import animelovers.rebornhd.ui.episode.EpisodeActivity
+import animelovers.rebornhd.ui.episode.EpisodeModeDialog
 import animelovers.rebornhd.ui.main.MainActivity
 import animelovers.rebornhd.ui.player.VideoPlayActivity
 import animelovers.rebornhd.ui.settings.SettingActivity
@@ -435,10 +437,48 @@ class DetailActivity : BaseActivity() {
             toast(getString(R.string.gagal_memutar, episode))
             return
         }
-        VideoPlayActivity.start(
-            this, animeSlug, animeTitle, animePoster, episode, episodeSlug,
-            isMovie = d.type == "Movie"
-        )
+        // R3-3: ketuk episode → dialog pilih mode dulu (bukan langsung
+        // play). Gerbang saklar + kunci Ecchi sudah dicek di atas.
+        showEpisodeModeDialog(episode, episodeSlug)
+    }
+
+    /**
+     * Dialog pilih mode (R3-3) — Streaming / Download / Batal.
+     * Cari tahu dulu apakah episode ini punya file unduhan langsung
+     * (Pixeldrain) — tombol Download hanya tampil bila ada. Satu
+     * request /episode tambahan (player mengambilnya lagi sendiri saat
+     * Streaming dipilih — tidak ada cache episode, URL sumber
+     * kedaluwarsa).
+     */
+    private fun showEpisodeModeDialog(episode: Int, episodeSlug: String) {
+        lifecycleScope.launch {
+            // L-1 (Cari Bug): dialog JANGAN hilang bila pre-fetch /episode
+            // gagal — dialog TETAP tampil dengan tombol Download
+            // disembunyikan + catatan (downloadUrl null). Toast error
+            // tetap ditampilkan sebagai sinyal, tapi bukan satu-satunya
+            // yang terjadi (dulu: toast + return = dialog tidak muncul).
+            val downloadUrl: String? = try {
+                val data = app().sankaRepository.episode(episodeSlug)
+                PlayerRepository.buildCandidates(data, emptyMap()).downloadUrl
+            } catch (e: RateLimitException) {
+                toast(getString(R.string.terlalu_banyak_permintaan))
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toastSankaError(e)
+                null
+            }
+            EpisodeModeDialog.show(
+                this@DetailActivity, animeTitle, episode, downloadUrl,
+                alertTheme()
+            ) {
+                VideoPlayActivity.start(
+                    this@DetailActivity, animeSlug, animeTitle, animePoster,
+                    episode, episodeSlug, isMovie = detail?.type == "Movie"
+                )
+            }
+        }
     }
 
     private fun refreshFavorite() {

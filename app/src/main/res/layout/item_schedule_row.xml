@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Item baris halaman Jadwal — mengikuti struktur item_browse_list.xml
+     (layout list Jelajahi) secara harfiah, hanya isinya yang diganti ke
+     jadwal: CardView margin 2dp; poster 105×135 di kiri (centerCrop —
+     mengisi bingkai seperti mockup, BUKAN fitCenter); judul 18sp;
+     2 baris 14sp: "Episode N", hitung mundur 14sp tebal biru.
+     Revisi 1: baris HARI di bawah judul DIHAPUS — hari hanya tampil
+     sebagai heading kelompok (item_schedule_heading.xml). -->
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:textColor="?attr/textColor"
+    android:orientation="vertical"
+    android:id="@+id/row_latest_layoute"
+    android:background="?attr/bgColor"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <androidx.cardview.widget.CardView
+        android:textColor="?attr/textColor"
+        android:orientation="vertical"
+        android:background="?attr/bgColor"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="2dp"
+        android:layout_marginRight="2dp"
+        android:layout_marginBottom="2dp"
+        app:cardBackgroundColor="?attr/bgColor">
+
+        <RelativeLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <TextView
+                android:textSize="14sp"
+                android:textColor="@android:color/holo_blue_light"
+                android:textStyle="bold"
+                android:id="@+id/countdownTextJadwal"
+                android:background="?attr/bgColor"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:layout_below="@+id/episodeTextJadwal"
+                android:layout_marginEnd="5dp"
+                android:layout_alignStart="@+id/titleViewJadwal" />
+
+            <TextView
+                android:textSize="14sp"
+                android:textColor="?attr/textColor"
+                android:id="@+id/episodeTextJadwal"
+                android:background="?attr/bgColor"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:layout_below="@+id/titleViewJadwal"
+                android:layout_marginEnd="5dp"
+                android:layout_alignStart="@+id/titleViewJadwal" />
+
+            <TextView
+                android:textSize="18sp"
+                android:textColor="?attr/textColor"
+                android:ellipsize="end"
+                android:gravity="bottom"
+                android:id="@+id/titleViewJadwal"
+                android:background="?attr/bgColor"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:maxLines="2"
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="5dp"
+                android:layout_alignParentEnd="true"
+                android:layout_toEndOf="@+id/posterViewJadwal" />
+
+            <ImageView
+                android:textColor="?attr/textColor"
+                android:id="@+id/posterViewJadwal"
+                android:background="?attr/bgColor"
+                android:layout_width="105dp"
+                android:layout_height="135dp"
+                android:scaleType="centerCrop"
+                app:srcCompat="@android:color/white" />
+        </RelativeLayout>
+    </androidx.cardview.widget.CardView>
+</RelativeLayout>

@@ -12,19 +12,35 @@ import animelovers.rebornhd.data.local.entity.FavoriteEntity
 import animelovers.rebornhd.data.local.entity.VideoEntity
 import animelovers.rebornhd.data.model.SankaAnime
 import animelovers.rebornhd.data.model.SankaDetail
-import animelovers.rebornhd.data.model.SankaEnvelope
 import animelovers.rebornhd.data.model.SankaEpisodeData
 import animelovers.rebornhd.data.model.SankaEpisodeItem
+import animelovers.rebornhd.data.model.SankaEpisodeListItem
+import animelovers.rebornhd.data.model.SankaGenre
 import animelovers.rebornhd.data.model.SankaHome
+import animelovers.rebornhd.data.model.SankaPage
+import animelovers.rebornhd.data.model.SankaScheduleDay
+import animelovers.rebornhd.data.model.SankaScheduleResponse
+import animelovers.rebornhd.data.model.SankaDetailEpisode
+import animelovers.rebornhd.data.model.SankaMirror
+import animelovers.rebornhd.data.model.SankaPrevNext
+import animelovers.rebornhd.data.model.SankaSourceItem
 import animelovers.rebornhd.util.Constants
+import animelovers.rebornhd.util.DiagError
 import animelovers.rebornhd.util.DiagLog
 import animelovers.rebornhd.util.DiagLogger
+import animelovers.rebornhd.util.WeeklySlot
 import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
 import com.google.gson.JsonSyntaxException
+import com.google.gson.annotations.SerializedName
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -32,6 +48,7 @@ import java.io.File
 import java.io.IOException
 import java.lang.reflect.Type
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "SankaRepository"
 
@@ -63,13 +80,23 @@ internal fun encodeSegment(value: String): String {
 }
 
 /**
- * Repository Sanka — pengganti repository v2.0.0/2.0.1 (OkHttp).
+ * Repository Animekompi v11 — sumber data kini API Animekompi v11
+ * langsung (v2.0.15), bukan Sanka. Nama class DIPERTAHANKAN sebagai
+ * label internal (lihat PRD v2.0.15 §B1).
  *
- * v2.0.2: transport diganti OkHttp → WebView tersembunyi (SankaWebTransport)
- * — sidik TLS OkHttp diblokir Cloudflare dari IP HP Faygo, WebView adalah
+ * v2.0.2: transport diganti OkHttp → WebView tersembunyi (transport
+ * WebView lama) — sidik TLS OkHttp diblokir Cloudflare dari IP HP Faygo, WebView adalah
  * Chrome asli yang terbukti lolos. API PUBLIK repository TIDAK berubah
  * (home/terbaru/search/genre/detail/episode + riwayat/favorit + gerbang
  * Ecchi) — UI + PlayerRepository tidak disentuh.
+ *
+ * v2.0.15: transport kembali OkHttp polos (AnimekompiTransport) — v11
+ * tidak punya pendeteksi bot seperti Plana di Sanka. Endpoint + cara
+ * baca amplop diganti (lihat tabel PRD §B1): home TANPA amplop;
+ * search/genre/terbaru beramplop {data, page, totalPages, total};
+ * detail {anime, genres, episodes[]}; episode {episode, anime, ...}
+ * + mirrors terpisah; schedule {days: [{day, items: [...]}]}.
+ * Cache + TTL + retry + throttle TIDAK BERUBAH SAMA SEKALI.
  *
  * v2.0.3: WebView DITEMPEL ke decor view MainActivity (1×1 px, tak
  * terlihat) + UA tanpa "Version/4.0" — v2.0.2 yang tak tertempel tidak
@@ -161,6 +188,17 @@ class SankaRepository(
         const val TTL_HOME_MS = 10 * 60 * 1000L
         const val TTL_SEARCH_MS = 5 * 60 * 1000L
         const val TTL_DETAIL_MS = 10 * 60 * 1000L
+
+        /**
+         * TTL cache disk indeks donghua (R3-4b): 7 hari — daftar genre
+         * berubah pelan (judul baru sesekali), jadi seminggu sekali
+         * cukup; sinkron hanya 12 request berurutan per minggu.
+         */
+        const val TTL_DONGHUA_INDEX_MS = 7 * 24 * 60 * 60 * 1000L
+        const val DONGHUA_INDEX_FILE_NAME = "donghua_index.json"
+        const val DONGHUA_GENRE_SLUG = "donghua"
+        /** Pengaman sinkron: jangan pernah fetch lebih dari ini. */
+        const val DONGHUA_INDEX_MAX_PAGES = 50
 
         /**
          * Sortir hasil pencarian client-side (v2.0.6 #3, diperkuat v2.0.7
@@ -323,32 +361,87 @@ class SankaRepository(
     }
 
     /**
-     * Data null di amplop = Sanka menjawab TAPI tanpa data — mis. envelope
-     * {"status":"error","message":"..."} dengan HTTP 200 (v2.0.4).
-     * Bukan IOException generik: status + message Sanka ikut dibawa
-     * (SankaApiErrorException) supaya toast bisa menulis penyebabnya,
-     * dan 300 karakter pertama raw response di-Log.e supaya penyebabnya
-     * bisa dibaca di logcat tanpa menebak.
-     *
-     * Dilempar DI LUAR callWithRetry (seperti dulu) — error API yang
-     * deterministik TIDAK di-retry 3×; satu request, langsung toast.
+     * Status + message dari body JSON v11 (bila ada, dan berupa string) —
+     * dipakai untuk SankaApiErrorException. Bukan JsonObject utuh:
+     * hanya dua string ini yang dibaca; body yang bukan objek JSON
+     * (mis. HTML error) → (null, null), tanpa lempar.
      */
-    private fun <T> requireData(envelope: SankaEnvelope<T>, raw: String, label: String): T {
-        val data = envelope.data
-        if (data != null) return data
-        Log.e(
-            TAG,
-            "$label: data null (status=${envelope.status}, message=${envelope.message}); " +
-                "raw=${raw.take(300)}"
-        )
-        // v2.0.9 item 4: data-null ikut ke Konsol — TANPA raw (raw hanya
-        // boleh ke logcat, tidak pernah ke log diagnostik).
-        diagLogger?.warn(
-            DiagLog.TAG_REPO,
-            "$label: data null (status=${envelope.status}, message=${envelope.message})"
-        )
-        throw SankaApiErrorException(envelope.status, envelope.message)
+    private fun bodyStatusMessage(raw: String): Pair<String?, String?> {
+        val obj = try {
+            gson.fromJson(raw, JsonObject::class.java)
+        } catch (e: Exception) {
+            null
+        } ?: return null to null
+        fun str(key: String): String? {
+            val el = obj.get(key) ?: return null
+            return if (el.isJsonPrimitive && el.asJsonPrimitive.isString) el.asString else null
+        }
+        return str("status") to str("message")
     }
+
+    /**
+     * Body {"status":"error","message":"..."} (HTTP 200) = API menjawab
+     * TAPI tanpa data — lempar SankaApiErrorException (status + message
+     * asli ikut dibawa supaya toast bisa menulis penyebabnya).
+     *
+     * Dilempar DI LUAR callWithRetry (seperti requireData dulu) — error
+     * API yang deterministik TIDAK di-retry 3×; satu request, langsung
+     * toast. Body tanpa "status" (semua respons v11 normal) → diam.
+     */
+    private fun throwIfApiError(raw: String, label: String) {
+        val (status, message) = bodyStatusMessage(raw)
+        if (status != "error") return
+        Log.e(TAG, "$label: status error (message=$message); raw=${raw.take(300)}")
+        // v2.0.9 item 4: error API ikut ke Konsol — TANPA raw (raw hanya
+        // boleh ke logcat, tidak pernah ke log diagnostik).
+        diagLogger?.warn(DiagLog.TAG_REPO, "$label: status error (message=$message)")
+        throw SankaApiErrorException(status, message)
+    }
+
+    /**
+     * Home v11 wajib membawa SEDIKITNYA satu daftar (featured /
+     * latestEpisodes / popular / ongoing / completed / movies /
+     * trendingToday) — daftar boleh KOSONG (itu data valid), tapi bila
+     * SEMUANYA null, bodi itu bukan home v11 (mis. "{}" atau cache disk
+     * format lama Sanka yang hanya punya status/data). Dipakai home()
+     * (lempar) + homeDiskCached() (anggap rusak).
+     */
+    private fun hasHomeSections(home: SankaHome): Boolean =
+        home.featured != null || home.latestEpisodes != null ||
+            home.popularWeekly != null || home.popularMonthly != null ||
+            home.popularAllTime != null || home.ongoing != null ||
+            home.completed != null || home.movies != null ||
+            home.trendingToday != null
+
+    // Tipe Gson untuk amplop daftar v11 — DIBANGUN DENGAN
+    // TypeToken.getParameterized, BUKAN subclass TypeToken anonim
+    // (v2.0.4, perbaikan R8): R8 Full Mode di build Release
+    // menggabungkan subclass TypeToken anonim + menghapus generic
+    // Signature, sehingga constructor TypeToken melempar
+    // IllegalStateException di APK Release (bug v2.0.0–v2.0.3 —
+    // Beranda + Jelajahi "Gagal memuat" padahal server sehat).
+    // getParameterized membangun tipe dari Class biasa — tidak ada
+    // subclass anonim yang bisa digabung/dihapus R8. Aturan keep Gson
+    // di proguard-rules.pro adalah lapis kedua untuk model + anotasi
+    // SerializedName.
+    //
+    // PERHATIAN: SankaPage<T> sudah membawa `data: List<T>` — tipenya
+    // SankaPage<X> LANGSUNG (bukan SankaPage<List<X>> seperti amplop
+    // Sanka dulu yang `data: T`).
+    private fun <T> pageListType(itemClass: Class<T>): Type =
+        TypeToken.getParameterized(SankaPage::class.java, itemClass).type
+
+    // Gson mengembalikan null (bukan throw) untuk body kosong / literal
+    // `null` — samakan dengan converter Retrofit lama: itu IOException,
+    // bukan NPE yang bocor ke UI. Jenisnya SankaEmptyResponseException
+    // (v2.0.3) supaya toast bisa menulis alasannya ("respons kosong").
+    private fun <T> parseJson(raw: String, dataClass: Class<T>): T =
+        gson.fromJson(raw, dataClass)
+            ?: throw SankaEmptyResponseException()
+
+    private fun <T> parsePageList(raw: String, itemClass: Class<T>): SankaPage<T> =
+        gson.fromJson(raw, pageListType(itemClass))
+            ?: throw SankaEmptyResponseException()
 
     private suspend fun <T : Any> cached(key: String, ttlMs: Long, block: suspend () -> T): T {
         val mutex = mutexFor(key)
@@ -367,7 +460,7 @@ class SankaRepository(
             val result = block()
             val ms = System.currentTimeMillis() - t0
             diagLogger?.info(DiagLog.TAG_REPO, "${logKeyForCache(key)}: jaringan ${ms}ms")
-            val slowMs = if (key == "home") DiagLog.SLOW_HOME_MS else DiagLog.SLOW_SEARCH_MS
+            val slowMs = if (key == "home" || key == "schedule") DiagLog.SLOW_HOME_MS else DiagLog.SLOW_SEARCH_MS
             if (ms > slowMs) {
                 diagLogger?.warn(DiagLog.TAG_REPO, "${logKeyForCache(key)}: lambat (${ms}ms)")
             }
@@ -375,35 +468,6 @@ class SankaRepository(
             return result
         }
     }
-
-    // Tipe Gson untuk amplop Sanka — DIBANGUN DENGAN TypeToken.getParameterized,
-    // BUKAN subclass TypeToken anonim (v2.0.4, perbaikan R8): R8 Full Mode di
-    // build Release menggabungkan subclass TypeToken anonim + menghapus
-    // generic Signature, sehingga constructor TypeToken melempar
-    // IllegalStateException di APK Release (bug v2.0.0–v2.0.3 —
-    // Beranda + Jelajahi "Gagal memuat" padahal server sehat). getParameterized
-    // membangun tipe dari Class biasa — tidak ada subclass anonim yang bisa
-    // digabung/dihapus R8. Aturan keep Gson di proguard-rules.pro adalah
-    // lapis kedua untuk model + anotasi SerializedName.
-    private fun <T> envelopeType(dataClass: Class<T>): Type =
-        TypeToken.getParameterized(SankaEnvelope::class.java, dataClass).type
-
-    private fun <T> envelopeListType(itemClass: Class<T>): Type {
-        val listType = TypeToken.getParameterized(List::class.java, itemClass).type
-        return TypeToken.getParameterized(SankaEnvelope::class.java, listType).type
-    }
-
-    // Gson mengembalikan null (bukan throw) untuk body kosong / literal
-    // `null` — samakan dengan converter Retrofit lama: itu IOException,
-    // bukan NPE yang bocor ke UI. Jenisnya SankaEmptyResponseException
-    // (v2.0.3) supaya toast bisa menulis alasannya ("respons kosong").
-    private fun <T> parseEnvelope(raw: String, dataClass: Class<T>): SankaEnvelope<T> =
-        gson.fromJson(raw, envelopeType(dataClass))
-            ?: throw SankaEmptyResponseException()
-
-    private fun <T> parseEnvelopeList(raw: String, itemClass: Class<T>): SankaEnvelope<List<T>> =
-        gson.fromJson(raw, envelopeListType(itemClass))
-            ?: throw SankaEmptyResponseException()
 
     /**
      * Satu panggilan dengan aturan retry — SAMA seperti callWithRetry lama
@@ -493,24 +557,37 @@ class SankaRepository(
         // fetch jaringan HANYA bila disk juga basi/tidak ada. Fetch segar
         // yang dipaksa (setelah render dari disk) lewat homeFresh().
         homeDiskCached() ?: fetchHomeFromNetwork()
+    }.also {
+        // R3-4b: sinkron indeks donghua SEKALI per proses, di latar
+        // belakang — fire-and-forget, tidak menahan render Beranda.
+        launchDonghuaIndexSyncOnce()
     }
 
     /**
      * Fetch /home dari jaringan + tulis ke disk (v2.0.7 #3). Dipanggil
      * home() bila disk basi, dan homeFresh() bila UI meminta data segar.
+     *
+     * v2.0.15: GET api/home, TANPA amplop — field langsung di top-level
+     * (featured, latestEpisodes, popularWeekly, ..., trendingToday).
      */
     private suspend fun fetchHomeFromNetwork(): SankaHome {
-        // Raw disimpan di parse lambda (v2.0.4) supaya requireData bisa
-        // me-Log.e 300 karakter pertamanya saat data null.
+        // Raw disimpan di parse lambda (v2.0.4) supaya throwIfApiError +
+        // cek daftar bisa memakai bodi yang sama.
         var lastRaw = ""
-        val envelope = callWithRetry(
+        val home = callWithRetry(
             "home",
-            { transport.getJson("anime/animekompi/home") },
-            { raw -> lastRaw = raw; parseEnvelope(raw, SankaHome::class.java) }
+            { transport.getJson("api/home") },
+            { raw -> lastRaw = raw; parseJson(raw, SankaHome::class.java) }
         )
-        val data = requireData(envelope, lastRaw, "home")
+        throwIfApiError(lastRaw, "home")
+        if (!hasHomeSections(home)) {
+            val (status, message) = bodyStatusMessage(lastRaw)
+            Log.e(TAG, "home: tanpa daftar (status=$status, message=$message); raw=${lastRaw.take(300)}")
+            diagLogger?.warn(DiagLog.TAG_REPO, "home: tanpa daftar (status=$status, message=$message)")
+            throw SankaApiErrorException(status, message)
+        }
         writeHomeToDisk(lastRaw)
-        return data
+        return home
     }
 
     /**
@@ -542,6 +619,11 @@ class SankaRepository(
      * #3). null = file tidak ada / basi / rusak (file rusak dihapus
      * supaya tidak dibaca ulang tiap bukaan). TIDAK PERNAH melempar —
      * kegagalan disk tidak boleh menggagalkan render Beranda.
+     *
+     * v2.0.15: file lama format Sanka (amplop status/data) TIDAK LAGI
+     * home v11 — parse-nya menghasilkan home tanpa satu pun daftar,
+     * dan itu dianggap RUSAK (dihapus) supaya bukaan pertama setelah
+     * update langsung fetch jaringan, bukan menampilkan Beranda kosong.
      */
     suspend fun homeDiskCached(): SankaHome? {
         val file = homeDiskFile ?: return null
@@ -553,7 +635,13 @@ class SankaRepository(
                     return@withContext null
                 }
                 val raw = file.readText()
-                parseEnvelope(raw, SankaHome::class.java).data
+                val parsed = parseJson(raw, SankaHome::class.java)
+                if (!hasHomeSections(parsed)) {
+                    Log.w(TAG, "Cache disk home format lama (tanpa daftar) — dihapus")
+                    try { file.delete() } catch (_: Exception) { }
+                    return@withContext null
+                }
+                parsed
             }
         } catch (e: CancellationException) {
             throw e
@@ -608,31 +696,201 @@ class SankaRepository(
         }
     }
 
+    // ---- Indeks donghua (R3-4b) ----
+    //
+    // Daftar donghua lengkap dari /api/anime?genre=donghua (paginasi
+    // sampai habis — 12 halaman × 24 = 277 judul per 02 Des 2026),
+    // disimpan sebagai himpunan SLUG di cache disk (TTL 7 hari) +
+    // memori. Dipakai penyaring (visibleScheduleItems / visibleEpisodes /
+    // visibleAnimes) lewat parameter extraDonghuaSlugs — menutup celah
+    // slug-matching: judul donghua yang TIDAK ADA di daftar home tetap
+    // disaring bila slug-nya ada di indeks. TIDAK PERNAH di jalur
+    // render: sinkron berjalan di latar belakang (sekali per proses,
+    // dari home()), gagal → cache lama dipakai (fail-open tampilan,
+    // fail-closed untuk donghua yang sudah dikenal). TIDAK ADA fetch
+    // /detail per item — disiplin rate limit tetap.
+
+    /** Scope latar belakang repo — hanya untuk sinkron indeks donghua.
+     *  Repo hidup selama proses (singleton aplikasi), jadi tidak ada
+     *  pekerjaan yang tertinggal saat Activity mati. */
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * File cache disk indeks donghua — diturunkan dari file cache home
+     * (satu folder filesDir yang sama) supaya konstruktor tidak berubah
+     * dan AnimeloversApp tidak perlu disentuh. null = tanpa disk
+     * (suite uji) → indeks kosong.
+     */
+    private val donghuaIndexFile: File?
+        get() = homeDiskFile?.parentFile?.let { File(it, DONGHUA_INDEX_FILE_NAME) }
+
+    /** Himpunan slug donghua di memori (null = belum dibaca dari disk). */
+    @Volatile
+    private var donghuaIndex: Set<String>? = null
+
+    /** Sinkron indeks sudah diluncurkan sekali di proses ini? */
+    private val donghuaSyncLaunched = AtomicBoolean(false)
+
+    /** Isi file cache disk indeks donghua. */
+    private data class DonghuaIndexFile(
+        @SerializedName("slugs") val slugs: List<String>? = null
+    )
+
+    /**
+     * Himpunan slug donghua dari cache disk — dibaca sekali lalu
+     * disimpan di memori. Cache BASI pun dipakai (daftar genre berubah
+     * pelan; donghua yang sudah dikenal tetap disembunyikan sampai
+     * sinkron berhasil). File tidak ada / rusak → kosong (file rusak
+     * dihapus supaya tidak dibaca ulang). TIDAK PERNAH melempar.
+     */
+    fun donghuaIndexSlugs(): Set<String> {
+        donghuaIndex?.let { return it }
+        val loaded = loadDonghuaIndexFromDisk()
+        donghuaIndex = loaded
+        return loaded
+    }
+
+    /** Baca file cache disk indeks donghua (sekali, tanpa TTL — TTL
+     *  hanya menentukan perlu-tidaknya sinkron, bukan pemakaian). */
+    private fun loadDonghuaIndexFromDisk(): Set<String> {
+        val file = donghuaIndexFile ?: return emptySet()
+        return try {
+            if (!file.exists()) return emptySet()
+            val raw = file.readText()
+            val parsed = gson.fromJson(raw, DonghuaIndexFile::class.java)
+                ?: return emptySet()
+            parsed.slugs.orEmpty().filter { it.isNotBlank() }.toSet()
+        } catch (e: Exception) {
+            Log.w(TAG, "Indeks donghua rusak — diabaikan", e)
+            diagLogger?.warn(DiagLog.TAG_REPO, "donghua: indeks disk rusak — dihapus")
+            try {
+                file.delete()
+            } catch (_: Exception) {
+            }
+            emptySet()
+        }
+    }
+
+    /** Cache disk indeks masih segar (TTL 7 hari dari lastModified)? */
+    private fun isDonghuaIndexFresh(): Boolean {
+        val file = donghuaIndexFile ?: return false
+        return file.exists() &&
+            System.currentTimeMillis() - file.lastModified() < TTL_DONGHUA_INDEX_MS
+    }
+
+    /**
+     * Sinkronisasi latar belakang indeks donghua: ambil SEMUA halaman
+     * /api/anime?genre=donghua BERURUTAN (satu halaman demi satu
+     * halaman — throttle transport 1,4 dtk berlaku; 12 halaman ≈ 17
+     * dtk), simpan slug ke cache disk. Dijalankan sekali per proses;
+     * gagal apa pun → cache lama dipakai, tampilan tidak rusak.
+     * 429 → RateLimitException dari callWithRetry → ditangkap di sini
+     * (warn, bukan toast — sinkron latar belakang tidak boleh
+     * mengganggu pengguna).
+     */
+    suspend fun syncDonghuaIndex() {
+        // Muat dulu dari disk supaya tampilan langsung memakai indeks
+        // lama selagi sinkron berjalan.
+        donghuaIndexSlugs()
+        if (donghuaIndexFile == null) return
+        if (isDonghuaIndexFresh()) return
+        try {
+            val slugs = mutableSetOf<String>()
+            var page = 1
+            var totalPages = 1
+            while (page <= totalPages && page <= DONGHUA_INDEX_MAX_PAGES) {
+                val pageData = callWithRetry(
+                    "genre-donghua",
+                    { transport.getJson("api/anime?genre=$DONGHUA_GENRE_SLUG&page=$page") },
+                    { raw -> parsePageList(raw, SankaAnime::class.java) }
+                )
+                totalPages = pageData.totalPages ?: 1
+                pageData.data.orEmpty()
+                    .mapNotNull { it.slug?.takeIf { s -> s.isNotBlank() } }
+                    .forEach { slugs += it }
+                page++
+            }
+            if (slugs.isEmpty()) {
+                diagLogger?.warn(
+                    DiagLog.TAG_REPO,
+                    "donghua: sinkron kosong — cache lama dipakai"
+                )
+                return
+            }
+            donghuaIndex = slugs
+            writeDonghuaIndexToDisk(slugs)
+            diagLogger?.info(
+                DiagLog.TAG_REPO,
+                "donghua: indeks ${slugs.size} judul (${page - 1} halaman)"
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Fail-open: cache lama tetap dipakai, tampilan tidak rusak.
+            diagLogger?.warn(
+                DiagLog.TAG_REPO,
+                "donghua: sinkron gagal (${DiagError.describe(e)}) — cache lama dipakai"
+            )
+        }
+    }
+
+    /**
+     * Tulis indeks donghua ke disk — ATOMIK seperti writeHomeToDisk
+     * (file sementara + rename). Best-effort: gagal tulis hanya
+     * di-Log.w, tidak menggagalkan apa pun.
+     */
+    private suspend fun writeDonghuaIndexToDisk(slugs: Set<String>) {
+        val file = donghuaIndexFile ?: return
+        try {
+            withContext(Dispatchers.IO) {
+                val raw = gson.toJson(DonghuaIndexFile(slugs.sorted()))
+                val tmp = java.io.File(file.parentFile, "${file.name}.tmp")
+                tmp.writeText(raw)
+                if (!tmp.renameTo(file)) {
+                    tmp.delete()
+                    Log.w(TAG, "Gagal memindahkan cache disk indeks donghua — diabaikan")
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Gagal menulis cache disk indeks donghua — diabaikan", e)
+        }
+    }
+
+    /** Luncurkan sinkron indeks donghua SEKALI per proses (R3-4b) —
+     *  fire-and-forget, tidak menahan render. */
+    private fun launchDonghuaIndexSyncOnce() {
+        if (donghuaIndexFile == null) return
+        if (!donghuaSyncLaunched.compareAndSet(false, true)) return
+        bgScope.launch { syncDonghuaIndex() }
+    }
+
     suspend fun terbaru(page: Int = 1): List<SankaEpisodeItem> =
         cached("terbaru:$page", TTL_SEARCH_MS) {
-            val envelope = callWithRetry(
+            val pageData = callWithRetry(
                 "terbaru",
-                { transport.getJson("anime/animekompi/terbaru?page=$page") },
-                { raw -> parseEnvelopeList(raw, SankaEpisodeItem::class.java) }
+                { transport.getJson("api/episodes/latest?page=$page&limit=15&feed=anime") },
+                { raw -> parsePageList(raw, SankaEpisodeItem::class.java) }
             )
-            envelope.data ?: emptyList()
+            pageData.data ?: emptyList()
         }
 
     suspend fun search(query: String, page: Int = 1): List<SankaAnime> =
         cached("search:$query:$page", TTL_SEARCH_MS) {
-            val envelope = callWithRetry(
+            val pageData = callWithRetry(
                 // v2.0.10 #6: endpoint membawa query (maks 40 karakter) —
                 // bila search gagal, baris log langsung menunjukkan query
                 // apa yang gagal (video v2.0.9: "one piece" gagal sekali
                 // tanpa jejak query).
                 searchEndpointLabel(query),
-                { transport.getJson("anime/animekompi/search?q=${encodeSegment(query)}&page=$page") },
-                { raw -> parseEnvelopeList(raw, SankaAnime::class.java) }
+                { transport.getJson("api/anime?q=${encodeSegment(query)}&page=$page") },
+                { raw -> parsePageList(raw, SankaAnime::class.java) }
             )
             // v2.0.6 #3: urutan server bukan relevansi — sortir di sini
             // (sebelum diserahkan ke UI + sebelum di-cache) supaya judul
             // utama selalu di atas, movie/special di bawah.
-            sortSearchResults(query, envelope.data ?: emptyList())
+            sortSearchResults(query, pageData.data ?: emptyList())
         }
 
     /**
@@ -647,35 +905,189 @@ class SankaRepository(
         return entry.value as? SankaHome
     }
 
+    // ---- Jadwal tayang (v2.0.14 — fitur baru; v2.0.15: sumber v11) ----
+    //
+    // GET api/schedule — {days: [{day, items: [...]}]} — 7 hari
+    // (Senin–Minggu, 77 judul pada data 02 Des). Aturan retry + cache
+    // SAMA persis dengan /home: 429 → RateLimitException TANPA retry;
+    // 5xx/IO → maks 3× backoff 2 dtk/4 dtk; JsonSyntaxException →
+    // langsung lolos tanpa retry; body {"status":"error"} →
+    // SankaApiErrorException. TTL = TTL_HOME_MS (10 menit), cache
+    // MEMORI saja — tidak ada cache disk untuk jadwal di v1 (Beranda
+    // punya home_cache.json; jadwal cukup cache memori — section ikut
+    // me-refresh tiap bukaan baru setelah 10 menit).
+
+    /** Fetch /schedule dari jaringan (dipakai schedule() + scheduleFresh()). */
+    private suspend fun fetchScheduleFromNetwork(): List<SankaScheduleDay> {
+        var lastRaw = ""
+        val response = callWithRetry(
+            "schedule",
+            { transport.getJson("api/schedule") },
+            { raw -> lastRaw = raw; parseJson(raw, SankaScheduleResponse::class.java) }
+        )
+        throwIfApiError(lastRaw, "schedule")
+        return response.days ?: emptyList()
+    }
+
+    /** Jadwal tayang (cache memori 10 menit, dedup Mutex per kunci). */
+    suspend fun schedule(): List<SankaScheduleDay> = cached("schedule", TTL_HOME_MS) {
+        fetchScheduleFromNetwork()
+    }
+
+    /**
+     * Fetch jadwal SEGAR dari jaringan, mengabaikan cache memori
+     * (cermin homeFresh()). Dipakai Beranda: bila home tadi dari
+     * disk/memori-basi, jadwal ikut diambil segar.
+     */
+    suspend fun scheduleFresh(): List<SankaScheduleDay> {
+        val mutex = mutexFor("schedule")
+        return mutex.withLock {
+            val t0 = System.currentTimeMillis()
+            val data = fetchScheduleFromNetwork()
+            val ms = System.currentTimeMillis() - t0
+            diagLogger?.info(DiagLog.TAG_REPO, "schedule: jaringan ${ms}ms")
+            if (ms > DiagLog.SLOW_HOME_MS) {
+                diagLogger?.warn(DiagLog.TAG_REPO, "schedule: lambat (${ms}ms)")
+            }
+            cache["schedule"] = CacheEntry(System.currentTimeMillis(), data)
+            data
+        }
+    }
+
+    /**
+     * Isi cache `schedule` bila masih segar (TTL_HOME_MS) — TANPA
+     * jaringan, tanpa menyentuh throttle. null = belum ada / sudah
+     * basi → jalur fetch biasa.
+     */
+    @Suppress("UNCHECKED_CAST")
+    fun scheduleCached(): List<SankaScheduleDay>? {
+        val entry = cache["schedule"] ?: return null
+        if (System.currentTimeMillis() - entry.atMs >= TTL_HOME_MS) return null
+        return entry.value as? List<SankaScheduleDay>
+    }
+
+    /**
+     * Saring slot jadwal mingguan (WeeklySlot tidak membawa genre):
+     * cocokkan `slug` ke daftar ber-genre di respons home yang sama
+     * (SEMUA daftar — R3-4a) + himpunan slug donghua tambahan
+     * (indeks latar belakang — R3-4b, default dari cache disk).
+     * Donghua SELALU disaring (v2.0.7 #10); Ecchi disaring bila
+     * gerbang terkunci. Cermin visibleEpisodes — fungsi yang sama
+     * dipakai preview Beranda + halaman Jadwal penuh.
+     *
+     * Celah slug-matching yang lama (item yang slug-nya TIDAK ada di
+     * daftar home lolos tampil) kini DITUTUP indeks donghua: slug
+     * donghua yang tidak ada di home tetap disaring bila ada di indeks.
+     * Sisa jendela: donghua yang belum masuk indeks DAN tidak ada di
+     * home masih bisa lolos sekali sampai sinkron pertama selesai.
+     * Tanpa fetch /detail per item — itu melanggar disiplin rate limit.
+     *
+     * `extraDonghuaSlugs` HANYA berisi slug donghua — jangan diisi
+     * slug Ecchi: Ecchi di sini tetap menghormati ecchiUnlocked.
+     */
+    fun visibleScheduleItems(
+        items: List<WeeklySlot>,
+        home: SankaHome,
+        ecchiUnlocked: Boolean,
+        extraDonghuaSlugs: Set<String> = donghuaIndexSlugs()
+    ): List<WeeklySlot> {
+        // R3-4a: kolam dari SEMUA daftar home (allAnime) — `home.popular`
+        // hanya satu daftar popular dan membuang popularMonthly/AllTime.
+        val hiddenSlugs = home.allAnime
+            .filter { isDonghua(it) || (!ecchiUnlocked && isEcchi(it)) }
+            .mapNotNull { it.slug }
+            .toSet() + extraDonghuaSlugs
+        return items.filterNot { it.slug in hiddenSlugs }
+    }
+
+    /**
+     * Peta slug → status ("Ongoing"/"Completed"/...) dari daftar
+     * ber-genre di respons home yang sama — untuk badge status kartu
+     * preview jadwal (payload jadwal tidak membawa status). Slug yang
+     * tidak ada di daftar home → tidak ada entri → badge disembunyikan
+     * (JANGAN hardcode "Ongoing").
+     */
+    fun homeStatusBySlug(home: SankaHome): Map<String, String> {
+        val map = LinkedHashMap<String, String>()
+        // R3-4a: peta status dari SEMUA daftar home (allAnime).
+        val all = home.allAnime
+        for (anime in all) {
+            val slug = anime.slug ?: continue
+            val status = anime.status?.takeIf { it.isNotBlank() } ?: continue
+            map.putIfAbsent(slug, status)
+        }
+        return map
+    }
+
     suspend fun genre(slug: String, page: Int = 1): List<SankaAnime> =
         cached("genre:$slug:$page", TTL_SEARCH_MS) {
-            val envelope = callWithRetry(
+            val pageData = callWithRetry(
                 "genre",
-                { transport.getJson("anime/animekompi/genre/${encodeSegment(slug)}?page=$page") },
-                { raw -> parseEnvelopeList(raw, SankaAnime::class.java) }
+                { transport.getJson("api/anime?genre=${encodeSegment(slug)}&page=$page") },
+                { raw -> parsePageList(raw, SankaAnime::class.java) }
             )
-            envelope.data ?: emptyList()
+            pageData.data ?: emptyList()
         }
 
+    /**
+     * Detail anime (cache memori 10 menit, dedup Mutex per kunci).
+     *
+     * v2.0.15: GET api/anime/{slug} → {anime, genres, episodes[],
+     * batchDownloads}. Bentuk v11 BERSARANG — dirakit ke SankaDetail di
+     * sini (bukan di-parse langsung): `anime` + `genres` + `episodes`
+     * tingkat atas digabung jadi satu SankaDetail. `batchDownloads`
+     * tidak dipetakan (tidak dipakai UI mana pun).
+     */
     suspend fun detail(slug: String): SankaDetail = cached("detail:$slug", TTL_DETAIL_MS) {
         var lastRaw = ""
-        val envelope = callWithRetry(
+        val response = callWithRetry(
             "detail",
-            { transport.getJson("anime/animekompi/detail/${encodeSegment(slug)}") },
-            { raw -> lastRaw = raw; parseEnvelope(raw, SankaDetail::class.java) }
+            { transport.getJson("api/anime/${encodeSegment(slug)}") },
+            { raw -> lastRaw = raw; parseJson(raw, V11DetailResponse::class.java) }
         )
-        requireData(envelope, lastRaw, "detail")
+        throwIfApiError(lastRaw, "detail")
+        val anime = response.anime
+        if (anime == null) {
+            val (status, message) = bodyStatusMessage(lastRaw)
+            Log.e(TAG, "detail: tanpa anime (status=$status, message=$message); raw=${lastRaw.take(300)}")
+            diagLogger?.warn(DiagLog.TAG_REPO, "detail: tanpa anime (status=$status, message=$message)")
+            throw SankaApiErrorException(status, message)
+        }
+        anime.copy(
+            genres = response.genres ?: anime.genres,
+            episodes = response.episodes ?: anime.episodes
+        )
     }
 
     /** Episode: TANPA cache (URL sumber kedaluwarsa) — ambil segar tiap putar. */
     suspend fun episode(slug: String): SankaEpisodeData {
         var lastRaw = ""
-        val envelope = callWithRetry(
+        val response = callWithRetry(
             "episode",
-            { transport.getJson("anime/animekompi/episode/${encodeSegment(slug)}") },
-            { raw -> lastRaw = raw; parseEnvelope(raw, SankaEpisodeData::class.java) }
+            { transport.getJson("api/episodes/${encodeSegment(slug)}") },
+            { raw -> lastRaw = raw; parseJson(raw, V11EpisodeResponse::class.java) }
         )
-        return requireData(envelope, lastRaw, "episode")
+        throwIfApiError(lastRaw, "episode")
+        return response.toEpisodeData()
+    }
+
+    /**
+     * Mirror episode (GET api/episodes/{slug}/mirrors) — best-effort:
+     * daftar mirror menduplikasi sources[] (URL yang sama), jadi
+     * kegagalan endpoint ini TIDAK BOLEH menggagalkan pemutaran.
+     * Pemain memanggilnya lewat PlayerRepository.resolve() yang
+     * menelan exception (termasuk 429) dan memakai sources[] bila
+     * mirror kosong. TANPA cache (sama seperti episode()).
+     */
+    suspend fun episodeMirrors(slug: String): List<SankaMirror> {
+        var lastRaw = ""
+        val response = callWithRetry(
+            "episodeMirrors",
+            { transport.getJson("api/episodes/${encodeSegment(slug)}/mirrors") },
+            { raw -> lastRaw = raw; parseJson(raw, V11MirrorsResponse::class.java) }
+        )
+        throwIfApiError(lastRaw, "episodeMirrors")
+        return response.mirrors ?: emptyList()
     }
 
     // ---- Gerbang Ecchi (kunci ketiganya: Ecchi + Erotica + Hentai) ----
@@ -713,34 +1125,44 @@ class SankaRepository(
     /**
      * Daftar anime yang boleh tampil — donghua SELALU disaring (v2.0.7
      * #10, tanpa pengecualian), Ecchi disaring bila gerbang terkunci.
+     * `extraDonghuaSlugs` = indeks donghua latar belakang (R3-4b):
+     * judul donghua yang genrenya kosong / tidak ada di home tetap
+     * disaring bila slug-nya ada di indeks. HANYA berisi slug donghua.
      */
-    fun visibleAnimes(list: List<SankaAnime>, ecchiUnlocked: Boolean): List<SankaAnime> =
-        list.filterNot { isDonghua(it) || (!ecchiUnlocked && isEcchi(it)) }
+    fun visibleAnimes(
+        list: List<SankaAnime>,
+        ecchiUnlocked: Boolean,
+        extraDonghuaSlugs: Set<String> = donghuaIndexSlugs()
+    ): List<SankaAnime> =
+        list.filterNot {
+            isDonghua(it) || it.slug in extraDonghuaSlugs ||
+                (!ecchiUnlocked && isEcchi(it))
+        }
 
     /**
      * Saring item episode terbaru (SankaEpisodeItem tidak membawa genre):
      * cocokkan `animeSlug` ke daftar ber-genre di respons home yang sama
-     * (featured/ongoing/completed/movies/popular/trending).
+     * (SEMUA daftar — R3-4a) + indeks donghua (R3-4b).
      * Donghua SELALU disaring (v2.0.7 #10); Ecchi disaring bila gerbang
      * terkunci.
      *
-     * SISA KEBOCORAN (terdokumentasi): anime yang TIDAK ada di daftar itu
-     * tidak bisa dinilai genre-nya → tetap tampil. Playback-nya tetap
-     * terkunci (overlay kunci di Detail + guard EpisodeActivity), jadi ini
-     * soal visibilitas saja. Tanpa fetch /detail per item — itu melanggar
+     * Celah slug-matching yang lama (anime yang TIDAK ada di daftar home
+     * lolos) kini DITUTUP indeks donghua — sama seperti
+     * visibleScheduleItems. Tanpa fetch /detail per item — itu melanggar
      * disiplin rate limit (satu item = satu request Sanka).
      */
     fun visibleEpisodes(
         items: List<SankaEpisodeItem>,
         home: SankaHome,
-        ecchiUnlocked: Boolean
+        ecchiUnlocked: Boolean,
+        extraDonghuaSlugs: Set<String> = donghuaIndexSlugs()
     ): List<SankaEpisodeItem> {
-        val hiddenSlugs = (home.featured.orEmpty() + home.ongoing.orEmpty() +
-            home.completed.orEmpty() + home.movies.orEmpty() + home.popular +
-            home.trendingToday.orEmpty())
+        // R3-4a: kolam dari SEMUA daftar home (allAnime) — `home.popular`
+        // hanya satu daftar popular dan membuang popularMonthly/AllTime.
+        val hiddenSlugs = home.allAnime
             .filter { isDonghua(it) || (!ecchiUnlocked && isEcchi(it)) }
             .mapNotNull { it.slug }
-            .toSet()
+            .toSet() + extraDonghuaSlugs
         return items.filterNot { it.animeSlug in hiddenSlugs }
     }
 
@@ -819,4 +1241,90 @@ class SankaRepository(
         }
         return !isFavorite
     }
+
+    // ---- Bungkus respons v11 (privat — bukan model publik) ----
+    //
+    // Bentuk v11 BERSARANG (detail + episode) tidak dipetakan langsung ke
+    // SankaDetail/SankaEpisodeData — bungkus ini menahan field tingkat
+    // atasnya, lalu detail()/episode() merakit model publik darinya.
+    // SankaEpisodeData.anime bertipe SankaAnime (ringkasan) — field
+    // `anime` v11 yang lengkap (termasuk synopsis) tetap masuk karena
+    // SankaAnime memuat semua field itu (berlebih tidak masalah).
+
+    /** GET api/anime/{slug} → {anime, genres, episodes[], batchDownloads}. */
+    private data class V11DetailResponse(
+        @SerializedName("anime") val anime: SankaDetail? = null,
+        @SerializedName("genres") val genres: List<SankaGenre>? = null,
+        @SerializedName("episodes") val episodes: List<SankaDetailEpisode>? = null,
+        @SerializedName("batchDownloads") val batchDownloads: List<JsonObject>? = null
+    )
+
+    /** GET api/episodes/{slug}/mirrors → {mirrors: [...]}. */
+    private data class V11MirrorsResponse(
+        @SerializedName("mirrors") val mirrors: List<SankaMirror>? = null
+    )
+
+    /**
+     * GET api/episodes/{slug} → {episode, anime, genres, sources,
+     * downloads, prev, next, episodeList}.
+     */
+    private data class V11EpisodeResponse(
+        @SerializedName("episode") val episode: V11EpisodeItem? = null,
+        @SerializedName("anime") val anime: SankaAnime? = null,
+        @SerializedName("genres") val genres: List<SankaGenre>? = null,
+        @SerializedName("sources") val sources: List<SankaSourceItem>? = null,
+        @SerializedName("downloads") val downloads: List<JsonObject>? = null,
+        @SerializedName("prev") val prev: SankaPrevNext? = null,
+        @SerializedName("next") val next: SankaPrevNext? = null,
+        // episodeList v11: [{slug, number (ANGKA), title, cover, views,
+        // releasedAt}] — SankaEpisodeListItem sudah memakai kunci
+        // "number" + title, jadi dipetakan langsung tanpa bungkus baru.
+        @SerializedName("episodeList") val episodeList: List<SankaEpisodeListItem>? = null
+    ) {
+        /**
+         * Rakit SankaEpisodeData (model publik — dipakai
+         * PlayerRepository + EpisodeActivity): judul episode diambil
+         * dari episodeList bila title null (v11 tidak mengisi title
+         * episode), lalu "<judul anime> Episode <n>".
+         *
+         * `number` v11 ANGKA → episodeRaw dibangun sebagai JsonPrimitive
+         * angka supaya episodeNumber (asLenientInt) bekerja seperti
+         * dulu. `mirrors` diisi PlayerRepository (endpoint terpisah).
+         */
+        fun toEpisodeData(): SankaEpisodeData {
+            val ep = episode
+            val number = ep?.number ?: 0
+            val animeTitle = anime?.displayTitle ?: ""
+            val title = ep?.title?.takeIf { it.isNotBlank() }
+                ?: episodeList?.firstOrNull { it.number == number }?.title?.takeIf { it.isNotBlank() }
+                ?: if (animeTitle.isNotBlank()) "$animeTitle Episode $number" else ""
+            return SankaEpisodeData(
+                title = title,
+                episodeRaw = JsonPrimitive(number),
+                slug = ep?.slug,
+                detailSlug = anime?.slug,
+                animeSlug = anime?.slug,
+                animeTitle = animeTitle,
+                prevEpisode = prev?.slug,
+                nextEpisode = next?.slug,
+                prev = prev,
+                next = next,
+                defaultIframe = null,
+                mirrors = emptyList(),
+                sources = sources ?: emptyList(),
+                anime = anime,
+                episodeList = episodeList ?: emptyList()
+            )
+        }
+    }
+
+    /** episode v11: {id, slug, number (ANGKA), title (null), cover, views}. */
+    private data class V11EpisodeItem(
+        @SerializedName("id") val id: Int? = null,
+        @SerializedName("slug") val slug: String? = null,
+        @SerializedName("number") val number: Int? = null,
+        @SerializedName("title") val title: String? = null,
+        @SerializedName("cover") val cover: String? = null,
+        @SerializedName("views") val views: Int? = null
+    )
 }

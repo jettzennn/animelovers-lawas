@@ -16,21 +16,28 @@ import animelovers.rebornhd.data.api.RateLimitException
 import animelovers.rebornhd.data.model.SankaAnime
 import animelovers.rebornhd.data.model.SankaEpisodeItem
 import animelovers.rebornhd.data.model.SankaHome
+import animelovers.rebornhd.data.model.SankaScheduleDay
 import animelovers.rebornhd.databinding.FragmentHomeBinding
 import animelovers.rebornhd.ui.adapter.MostViewAdapter
+import animelovers.rebornhd.ui.adapter.SchedulePreviewAdapter
 import animelovers.rebornhd.ui.adapter.SlideAdapter
 import animelovers.rebornhd.ui.adapter.UpdateAdapter
 import animelovers.rebornhd.ui.detail.DetailActivity
 import animelovers.rebornhd.ui.episode.LainnyaActivity
 import animelovers.rebornhd.ui.main.MainActivity
+import animelovers.rebornhd.ui.schedule.JadwalActivity
 import animelovers.rebornhd.util.Constants
 import animelovers.rebornhd.util.DiagError
 import animelovers.rebornhd.util.DiagLog
 import animelovers.rebornhd.util.KillEvaluation
 import animelovers.rebornhd.util.KillSwitch
+import animelovers.rebornhd.util.SchedulePreviewState
 import animelovers.rebornhd.util.isOnline
+import animelovers.rebornhd.util.previewState
 import animelovers.rebornhd.util.toast
 import animelovers.rebornhd.util.toastSankaError
+import animelovers.rebornhd.util.upcomingPreview
+import animelovers.rebornhd.util.weeklySlots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -57,8 +64,13 @@ class HomeFragment : Fragment() {
     private lateinit var slideAdapter: SlideAdapter
     private lateinit var updateAdapter: UpdateAdapter
     private lateinit var mostViewAdapter: MostViewAdapter
+    private lateinit var schedulePreviewAdapter: SchedulePreviewAdapter
 
     private var home: SankaHome? = null
+    // v2.0.14: data jadwal mentah (7 hari) untuk preview Beranda —
+    // diisi loadScheduleSuspend(), dipakai ulang applySchedule()
+    // saat gerbang Ecchi berubah (onResume → applyData).
+    private var scheduleDays: List<SankaScheduleDay>? = null
     private var lastEcchiUnlocked: Boolean? = null
     // v2.0.11: penanda muat pertama Beranda — supaya kolektor state
     // saklar tidak memuat dua kali (onViewCreated sudah memuat saat
@@ -111,6 +123,27 @@ class HomeFragment : Fragment() {
             isNestedScrollingEnabled = false
         }
 
+        // v2.0.14: baris preview "Jadwal Tayang" (kartu IDENTIK dengan
+        // Episode Baru + hitung mundur di bawah kartu).
+        schedulePreviewAdapter = SchedulePreviewAdapter { item ->
+            val slug = item.slug ?: return@SchedulePreviewAdapter
+            DetailActivity.start(
+                requireContext(), slug, item.title, item.poster
+            )
+        }
+        binding.recyclerViewJadwal.apply {
+            layoutManager = LinearLayoutManager(
+                requireContext(), LinearLayoutManager.HORIZONTAL, false
+            )
+            adapter = schedulePreviewAdapter
+            // v2.0.10 #4: sama seperti kedua baris Beranda.
+            isNestedScrollingEnabled = false
+        }
+
+        binding.lainnyajadwal.setOnClickListener {
+            JadwalActivity.start(requireContext())
+        }
+
         binding.lainnyaupdate.setOnClickListener {
             LainnyaActivity.start(requireContext(), LainnyaActivity.MODE_UPDATE)
         }
@@ -129,6 +162,37 @@ class HomeFragment : Fragment() {
                     if (count > 1) {
                         val next = (binding.simpleAdapterViewFlipper.currentItem + 1) % count
                         binding.simpleAdapterViewFlipper.setCurrentItem(next, true)
+                    }
+                }
+            }
+        }
+
+        // v2.0.14: hitung mundur preview jadwal tiap 1 detik selama
+        // fragment terlihat — hanya holder terlihat yang diperbarui
+        // (adapter.tick), tanpa rebind per detik; berhenti saat
+        // fragment tidak terlihat (tidak menguras baterai di latar).
+        // Revisi 1: tick mengembalikan judul yang kedaluwarsa pada
+        // tick itu (dan sudah menghapusnya dari preview) — bila ada,
+        // refresh Beranda sekali agar Episode Baru segera memuat
+        // episode yang baru tayang itu.
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    delay(1_000L)
+                    val expired = schedulePreviewAdapter.tick(System.currentTimeMillis())
+                    if (expired.isNotEmpty()) {
+                        refreshHomeAfterExpiry()
+                        // Revisi 2 (i): bila kartu TERAKHIR di preview
+                        // baru saja kedaluwarsa → alih ke teks kosong
+                        // di detik itu juga; section tetap VISIBLE,
+                        // tidak hilang.
+                        if (schedulePreviewAdapter.itemCount == 0) {
+                            _binding?.let { b ->
+                                b.layoutJadwal.visibility = View.VISIBLE
+                                b.recyclerViewJadwal.visibility = View.GONE
+                                b.jadwalEmpty.visibility = View.VISIBLE
+                            }
+                        }
                     }
                 }
             }
@@ -158,10 +222,62 @@ class HomeFragment : Fragment() {
         super.onResume()
         // Bila gerbang Ecchi berubah (pulang dari Pengaturan), saring ulang.
         val unlocked = (activity as? MainActivity)?.isEcchiUnlocked()
+        var needRender = false
         if (unlocked != null && lastEcchiUnlocked != null && unlocked != lastEcchiUnlocked) {
+            needRender = true
+        }
+        // v2.0.14 Revisi 1: Beranda mungkin disegarkan saat pengguna
+        // sedang di halaman Jadwal (judul kedaluwarsa → homeFresh di
+        // JadwalActivity) — baca cache segar saat kembali ke Beranda,
+        // agar episode yang baru tayang langsung terlihat di Episode
+        // Baru tanpa perlu pull-to-refresh.
+        val cachedHome = requireContext().app().sankaRepository.homeCached()
+        if (cachedHome != null && cachedHome !== home) {
+            home = cachedHome
+            needRender = true
+        }
+        if (needRender) applyData()
+        lastEcchiUnlocked = unlocked
+    }
+
+    /**
+     * v2.0.14 Revisi 1: saat ada judul jadwal yang baru tayang, refresh
+     * data Beranda SEKALI (batch per tick — bukan per judul, tidak
+     * pernah tiap detik) agar Episode Baru segera memuat episode itu,
+     * begitu Sanka mencantumkannya di latestupdate. Memakai homeFresh()
+     * + callWithRetry yang sudah ada: 429 → diam + WARN, tanpa retry,
+     * tanpa toast, tanpa loading spinner. Non-goal: bila Sanka belum
+     * mencantumkan episode itu, Episode Baru belum menampilkannya —
+     * itu batas data server, bukan bug aplikasi.
+     */
+    private fun refreshHomeAfterExpiry() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val repo = requireContext().app().sankaRepository
+            val diagLogger = requireContext().app().diagLogger
+            try {
+                repo.homeFresh()
+            } catch (e: RateLimitException) {
+                diagLogger.warn(
+                    DiagLog.TAG_HOME,
+                    "Jadwal kedaluwarsa — refresh Beranda gagal (429)"
+                )
+                return@launch
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                diagLogger.warn(
+                    DiagLog.TAG_HOME,
+                    "Jadwal kedaluwarsa — refresh Beranda gagal (${DiagError.describe(e)})"
+                )
+                return@launch
+            }
+            if (!isAdded) return@launch
+            // Render ulang dari cache repo TANPA load() ulang (jangan
+            // memicu toast/loading): home segar + jadwal segar.
+            home = repo.homeCached() ?: home
+            repo.scheduleCached()?.let { renderSchedule(it) }
             applyData()
         }
-        lastEcchiUnlocked = unlocked
     }
 
     private fun openDetail(anime: SankaAnime) {
@@ -226,6 +342,9 @@ class HomeFragment : Fragment() {
             if (!isAdded) return@launch
             if (!requireContext().isOnline()) {
                 _binding?.swipeContainerHome?.isRefreshing = false
+                // v2.0.14: offline — jadwal dari cache memori bila ada,
+                // tanpa toast tambahan; tanpa cache → section tetap GONE.
+                renderScheduleFromCache()
                 if (home == null) {
                     requireContext().toast(getString(R.string.tidak_ada_koneksi))
                 }
@@ -234,6 +353,9 @@ class HomeFragment : Fragment() {
             // Nyalakan spinner di awal — sebelumnya spinner hanya muncul saat
             // pull-to-refresh, jadi kegagalan instan terlihat tanpa tanda loading.
             binding.swipeContainerHome.isRefreshing = true
+            // v2.0.14 item 4: bila fetch home melempar (apa pun,
+            // termasuk 429) → jadwal TIDAK di-fetch.
+            var homeFetchFailed = false
             try {
                 // Bila tampilan berasal dari memori yang masih segar,
                 // home() cukup (tanpa jaringan — datanya memang segar).
@@ -257,6 +379,7 @@ class HomeFragment : Fragment() {
             } catch (e: RateLimitException) {
                 // Pesan rate limit persis (desain.md §14.3) — jangan
                 // disamarkan jadi "Gagal memuat".
+                homeFetchFailed = true
                 diagLogger.error(DiagLog.TAG_HOME, "Beranda 429")
                 requireContext().toast(getString(R.string.terlalu_banyak_permintaan))
             } catch (e: CancellationException) {
@@ -265,6 +388,7 @@ class HomeFragment : Fragment() {
                 throw e
             } catch (e: Exception) {
                 // v2.0.10 item 2: tanpa simpleName (nama kelas 1 huruf R8).
+                homeFetchFailed = true
                 diagLogger.error(
                     DiagLog.TAG_HOME,
                     "Beranda gagal (${DiagError.describe(e)})"
@@ -274,6 +398,13 @@ class HomeFragment : Fragment() {
                 if (isAdded) {
                     _binding?.swipeContainerHome?.isRefreshing = false
                 }
+            }
+            // v2.0.14 item 4: jadwal SEQUENTIAL setelah home, di
+            // coroutine yang sama — tanpa fan-out paralel. Bila fetch
+            // home melempar → jadwal TIDAK di-fetch (jangan bakar
+            // request kedua saat yang pertama sudah ditolak).
+            if (!homeFetchFailed && home != null && isAdded && !KillSwitch.isDead()) {
+                loadScheduleSuspend()
             }
         }
     }
@@ -327,6 +458,106 @@ class HomeFragment : Fragment() {
         updateAdapter.submitList(latest.take(9))
         val popular = repo.visibleAnimes(data.popular, unlocked)
         mostViewAdapter.submitList(popular.take(10))
+        // v2.0.14: saring ulang preview jadwal bila gerbang Ecchi
+        // berubah (pulang dari Pengaturan).
+        applySchedule()
+    }
+
+    /**
+     * v2.0.14: render preview jadwal dari cache memori (jalur offline)
+     * — tanpa jaringan, tanpa toast; tanpa cache → section tetap GONE.
+     */
+    private fun renderScheduleFromCache() {
+        val cached = requireContext().app().sankaRepository.scheduleCached() ?: return
+        renderSchedule(cached)
+    }
+
+    /**
+     * v2.0.14 item 4: muat jadwal SEQUENTIAL setelah home, di coroutine
+     * yang sama. Cache memori dulu (tanpa jaringan bila segar); kosong
+     * → schedule() (jalur cache yang sama). Fetch dibungkus try/catch
+     * SENDIRI (terpisah dari catch home): 429 → section GONE tanpa
+     * toast; Exception lain → GONE + satu WARN; CancellationException
+     * → dilempar ulang (jangan ditelan).
+     */
+    private suspend fun loadScheduleSuspend() {
+        val repo = requireContext().app().sankaRepository
+        val diagLogger = requireContext().app().diagLogger
+        val cached = repo.scheduleCached()
+        if (cached != null) {
+            renderSchedule(cached)
+            return
+        }
+        try {
+            val days = repo.schedule()
+            if (!isAdded) return
+            renderSchedule(days)
+        } catch (e: RateLimitException) {
+            // 429 jadwal → section hilang diam-diam (Home sudah memberi
+            // toast 429-nya sendiri bila home juga gagal; bila hanya
+            // jadwal yang kena 429, diam saja — section hilang tanpa suara).
+            diagLogger.warn(DiagLog.TAG_HOME, "Jadwal gagal (429) — section disembunyikan")
+            hideScheduleSection()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            diagLogger.warn(
+                DiagLog.TAG_HOME,
+                "Jadwal gagal (${DiagError.describe(e)})"
+            )
+            hideScheduleSection()
+        }
+    }
+
+    private fun renderSchedule(days: List<SankaScheduleDay>) {
+        scheduleDays = days
+        applySchedule()
+    }
+
+    /**
+     * v2.0.14 item 2 (Revisi 2; v2.0.15: slot mingguan) — isi preview:
+     * hitung slot minggu ini dari semua hari (weeklySlots) → saring
+     * (visibleScheduleItems, fungsi murni yang sama dengan halaman
+     * Jadwal) → keputusan tampil lewat fungsi murni previewState:
+     * NO_DATA (tidak ada data) → section GONE (hideScheduleSection);
+     * EMPTY (data ada, 0 judul segera rilis) → section VISIBLE + teks
+     * kosong "Tidak ada anime yang rilis." (RecyclerView GONE);
+     * WITH_ITEMS → 5 judul SEGERA rilis berikutnya lintas hari
+     * (upcomingPreview: saring jam tayang masih di depan, urut jam
+     * tayang menaik global, ambil 5 pertama). Kurang dari 5 →
+     * tampilkan yang ada.
+     */
+    private fun applySchedule() {
+        val b = _binding ?: return
+        val days = scheduleDays ?: return
+        val data = home ?: return
+        val repo = requireContext().app().sankaRepository
+        val unlocked = (activity as? MainActivity)?.isEcchiUnlocked() ?: false
+        val nowMs = System.currentTimeMillis()
+        val slots = weeklySlots(days, nowMs)
+        val visible = repo.visibleScheduleItems(slots, data, unlocked)
+        when (previewState(visible, nowMs)) {
+            SchedulePreviewState.NO_DATA -> {
+                hideScheduleSection()
+            }
+            SchedulePreviewState.EMPTY -> {
+                b.layoutJadwal.visibility = View.VISIBLE
+                b.recyclerViewJadwal.visibility = View.GONE
+                b.jadwalEmpty.visibility = View.VISIBLE
+            }
+            SchedulePreviewState.WITH_ITEMS -> {
+                val preview = upcomingPreview(visible, nowMs)
+                schedulePreviewAdapter.submitList(preview, repo.homeStatusBySlug(data))
+                b.layoutJadwal.visibility = View.VISIBLE
+                b.recyclerViewJadwal.visibility = View.VISIBLE
+                b.jadwalEmpty.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun hideScheduleSection() {
+        scheduleDays = null
+        _binding?.layoutJadwal?.visibility = View.GONE
     }
 
     override fun onDestroyView() {

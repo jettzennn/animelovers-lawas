@@ -4,8 +4,16 @@ import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
 
 /**
- * Model respons episode Sanka (GET /anime/animekompi/episode/:slug) —
- * diuji live 2026-11-17 (Ao no Hako S2 ep 1 + Martial Master ep 710).
+ * Model respons episode API Animekompi v11 (v2.0.15 — sumber data kini
+ * API Animekompi v11, bukan Sanka).
+ *
+ * GET /api/episodes/:slug (JAMAK — tunggal 404):
+ * {episode: {id, slug, number (ANGKA), numberLabel, title (null),
+ *  cover, views, createdAt, releasedAt}, anime: {...}, genres: [...],
+ *  sources: [...], downloads: [...], prev: {...}|null, next: {...}|null,
+ *  episodeList: [...]}
+ * Mirror di endpoint terpisah GET /api/episodes/:slug/mirrors:
+ * {mirrors: [{serverName, embedUrl, embedType, quality}]}.
  *
  * PERINGATAN SLUG: slug episode WAJIB diambil dari respons detail
  * (episodes[].slug) atau episode_list — JANGAN dirangkai sendiri.
@@ -16,8 +24,13 @@ import com.google.gson.annotations.SerializedName
 
 // ---- Sumber video (sources[]) ----
 //
-// {id: 208427, label: "Pixel HD" | "Server GDrive" | "HD Pahe",
-//  url, kind: "direct" | "embed", quality: null (SELALU null — baca label)}
+// Bentuk live v11: {id, label: "Pixel HD" | "Server GDrive" |
+//  "HD Pahe" | "Server VidHide" | "Server Mp4upload",
+//  url, kind: "embed" (kebanyakan) atau "direct" (Pixel HD kadang
+//  /api/file/ langsung), quality: null (SELALU null — baca label)}
+// Pixel HD v11 dua bentuk: /api/file/<id> langsung, ATAU halaman
+// pixeldrain.com/u/<id> — yang halaman ditulis ulang ke /api/file/<id>
+// oleh PlayerRepository.
 data class SankaSourceItem(
     @SerializedName("id") val idRaw: JsonElement? = null,
     @SerializedName("label") val label: String? = null,
@@ -28,15 +41,19 @@ data class SankaSourceItem(
 
 // ---- Mirror (mirrors[]) ----
 //
-// {name, server, url, type: "embed" | "mp4", quality: ""}
-// type "mp4" = stream token Animekompi
-// (https://v10.animekompi.sbs/api/episodes/stream/<token>) — file 720p
-// yang sama dengan Pixeldrain (206 Partial Content, video/mp4, 264 MB).
+// Bentuk live v11 (endpoint /mirrors terpisah):
+// {serverName, embedUrl, embedType: "embed", quality: ""} —
+// kebanyakan embed. Pixel HD kadang bertipe "mp4" dengan embedUrl
+// RELATIF "/api/episodes/stream/<token>" (fixture v11 2026-12-02) —
+// itu stream token Animekompi; pemain TIDAK memakai URL relatif
+// (validasi L1 menuntut https absolut), jadi lapis token tetap
+// dormant — file 720p yang sama dicapai lewat Pixeldrain
+// (sources Pixel HD: /api/file/ langsung atau /u/ yang ditulis ulang).
 data class SankaMirror(
-    @SerializedName("name") val name: String? = null,
+    @SerializedName(value = "name", alternate = ["serverName"]) val name: String? = null,
     @SerializedName("server") val server: String? = null,
-    @SerializedName("url") val url: String? = null,
-    @SerializedName("type") val type: String? = null,
+    @SerializedName(value = "url", alternate = ["embedUrl"]) val url: String? = null,
+    @SerializedName(value = "type", alternate = ["embedType"]) val type: String? = null,
     @SerializedName("quality") val quality: String? = null
 )
 
@@ -66,12 +83,13 @@ data class SankaEpisodeListItem(
 
 // ---- Item episode di respons detail (detail.episodes[]) ----
 //
-// {num: "1" (STRING — "01" juga muncul di judul), title,
-//  date: "2026-10-08T10:39:28.000Z", slug, url}
+// Bentuk live v11: {number (ANGKA — "1" juga muncul di judul),
+//  title, releasedAt, slug, cover, views} — `num`/`date` lama
+// dipetakan lewat `alternate`.
 data class SankaDetailEpisode(
-    @SerializedName("num") val numRaw: JsonElement? = null,
+    @SerializedName(value = "num", alternate = ["number"]) val numRaw: JsonElement? = null,
     @SerializedName("title") val title: String? = null,
-    @SerializedName("date") val date: String? = null,
+    @SerializedName(value = "date", alternate = ["releasedAt"]) val date: String? = null,
     @SerializedName("slug") val slug: String? = null,
     @SerializedName("url") val url: String? = null
 ) {
@@ -80,14 +98,15 @@ data class SankaDetailEpisode(
 
 // ---- Respons episode lengkap ----
 //
-// data: {id, title, episode: "710" (string), slug, detail_slug,
-//  anime_slug, anime_title (+ animeTitle dobel), prev_episode (slug|null),
-//  next_episode (slug|null), prev (SankaPrevNext|null), next (…|null),
-//  default_iframe (URL embed — Blogger ATAU vip69/Abyssplayer, lihat isi),
-//  mirrors[], sources[], downloads[] (bisa KOSONG — Martial Master 710: 0;
-//  bila ada, isinya HALAMAN unduhan (acefile/gofile/pixeldrain /u/),
-//  BUKAN URL file langsung — jangan dipakai untuk unduh),
-//  anime: SankaAnime (ringkas), episode_list[]}
+// DIRAKIT repository dari respons v11 /api/episodes/{slug} (bukan
+// di-parse langsung — bentuk v11 bersarang: {episode, anime, genres,
+// sources, downloads, prev, next, episodeList} + mirrors dari endpoint
+// terpisah). `title` = judul episode (bisa null di v11 — diambil dari
+// episodeList bila ada, lalu "Anime Episode N"); `episode` = nomor
+// (ANGKA v11); `mirrors` diisi PlayerRepository dari episodeMirrors();
+// `downloads[]` (bila ada, isinya HALAMAN unduhan (acefile/gofile/
+// pixeldrain /u/), BUKAN URL file langsung — jangan dipakai untuk
+// unduh; unduhan hanya lewat Pixeldrain dari sources/mirrors).
 
 // Model Samehadaku ada di SamehadakuModels.kt (bukan di sini —
 // deklarasi ganda di dua file membuat Gradle gagal kompilasi, C-1).

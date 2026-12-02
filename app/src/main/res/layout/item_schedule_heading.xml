@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Heading hari kelompok halaman Jadwal (v2.0.14 Revisi 1) — SATU
+     TextView nama hari, 16sp, darker_gray, tebal; mengikuti gaya
+     header section Beranda (16sp darker_gray), dibedakan dengan tebal. -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/headingTextJadwal"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:textSize="16sp"
+    android:textStyle="bold"
+    android:textColor="@android:color/darker_gray"
+    android:background="?attr/bgColor"
+    android:layout_marginStart="8dp"
+    android:layout_marginTop="10dp"
+    android:layout_marginBottom="2dp" />

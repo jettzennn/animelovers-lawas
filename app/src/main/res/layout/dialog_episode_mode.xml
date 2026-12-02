@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dialog pilih mode episode (v2.0.15 Revisi 3 — R3-3): kembali seperti
+     AnimeLovers asli / build pertama. Judul + baris peringatan + tombol
+     Streaming / Download / Batal. Tombol Download disembunyikan bila
+     episode tidak punya file unduhan langsung (diganti catatan singkat);
+     baris peringatan tampil hanya bila tidak di WiFi. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/mode_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/pilih_mode_judul"
+        android:textSize="18sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/mode_warning"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="@string/data_seluler_isi" />
+
+    <TextView
+        android:id="@+id/mode_no_download_note"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="@string/unduhan_tidak_tersedia"
+        android:visibility="gone" />
+
+    <Button
+        android:id="@+id/mode_streaming_btn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:text="@string/streaming" />
+
+    <Button
+        android:id="@+id/mode_download_btn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/unduh" />
+
+    <Button
+        android:id="@+id/mode_cancel_btn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/batal" />
+
+</LinearLayout>

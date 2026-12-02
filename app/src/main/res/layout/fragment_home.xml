@@ -61,6 +61,76 @@
                     </RelativeLayout>
                 </androidx.cardview.widget.CardView>
 
+                <!-- v2.0.14: section "Jadwal Tayang" — di bawah slider,
+                     SEBELUM Episode Baru. Section GONE sampai data jadwal
+                     pertama kali tersedia (diatur HomeFragment). -->
+                <androidx.cardview.widget.CardView
+                    android:orientation="vertical"
+                    android:id="@+id/layout_jadwal"
+                    android:background="?attr/bgColor"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:layout_marginLeft="5dp"
+                    android:layout_marginTop="5dp"
+                    android:layout_marginRight="5dp"
+                    android:layout_below="@+id/slide_layoutatas"
+                    android:visibility="gone"
+                    app:cardBackgroundColor="?attr/bgColor">
+
+                    <TextView
+                        android:textSize="16sp"
+                        android:textColor="@android:color/darker_gray"
+                        android:id="@+id/jadwalTxt"
+                        android:background="?attr/bgColor"
+                        android:padding="5dp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/jadwal_tayang"
+                        android:paddingStart="10dp"
+                        android:layout_alignParentStart="true" />
+
+                    <TextView
+                        android:textSize="16sp"
+                        android:textColor="@android:color/holo_blue_light"
+                        android:layout_gravity="right"
+                        android:id="@+id/lainnyajadwal"
+                        android:background="?attr/bgColor"
+                        android:padding="5dp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/lainnya"
+                        android:paddingEnd="10dp"
+                        android:layout_alignParentEnd="true" />
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/recycler_view_jadwal"
+                        android:background="?attr/bgColor"
+                        android:padding="3dp"
+                        android:scrollbars="none"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:layout_marginTop="30dp"
+                        android:layout_marginBottom="5dp"
+                        android:layout_alignParentStart="true" />
+
+                    <!-- v2.0.14 Revisi 2: teks kosong preview — tampil HANYA
+                         saat data jadwal ADA tapi 0 judul segera rilis
+                         (section tetap VISIBLE, RecyclerView GONE).
+                         Reuse string yang sudah ada; tidak ada string baru. -->
+                    <TextView
+                        android:id="@+id/jadwalEmpty"
+                        android:text="@string/tidak_ada_anime_rilis"
+                        android:textSize="14sp"
+                        android:textColor="@android:color/darker_gray"
+                        android:background="?attr/bgColor"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:padding="10dp"
+                        android:layout_marginTop="30dp"
+                        android:visibility="gone" />
+                </androidx.cardview.widget.CardView>
+
                 <androidx.cardview.widget.CardView
                     android:orientation="vertical"
                     android:id="@+id/layout_update"
@@ -70,7 +140,7 @@
                     android:layout_marginLeft="5dp"
                     android:layout_marginTop="5dp"
                     android:layout_marginRight="5dp"
-                    android:layout_below="@+id/slide_layoutatas"
+                    android:layout_below="@+id/layout_jadwal"
                     app:cardBackgroundColor="?attr/bgColor">
 
                     <TextView

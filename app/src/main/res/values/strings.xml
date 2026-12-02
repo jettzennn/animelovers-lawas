@@ -15,6 +15,11 @@
     <string name="episode_baru">Episode Baru</string>
     <string name="terlaris">Terlaris</string>
     <string name="lainnya">Lainnya</string>
+    <!-- Jadwal Tayang (v2.0.14) -->
+    <string name="jadwal_tayang">Jadwal Tayang</string>
+    <!-- Revisi 1: empty-state halaman Jadwal — kata-kata Faygo
+         (2026-11-30 ~07:52 WIB). String kedaluwarsa DIHAPUS. -->
+    <string name="tidak_ada_anime_rilis">Tidak ada anime yang rilis.</string>
     <string name="ok">OK</string>
 
     <!-- Jelajahi -->
@@ -72,6 +77,11 @@
          kontrol player) — string pilih_mode/streaming ikut dihapus;
          "unduh" tetap dipakai (tombol unduh + deskripsi DownloadManager).
          "batal" JANGAN dihapus: dipakai tombol Batal di Pengaturan. -->
+    <!-- v2.0.15 Revisi 3 (R3-3): dialog pilih mode episode kembali
+         (judul asli v2.47, dipertahankan apa adanya). -->
+    <string name="pilih_mode_judul">Silahkan pilih salah satu mode</string>
+    <string name="streaming">Streaming</string>
+    <string name="unduhan_tidak_tersedia">Unduhan tidak tersedia untuk episode ini.</string>
     <string name="unduh">Unduh</string>
     <string name="batal">Batal</string>
 
@@ -154,7 +164,7 @@
     <string name="exo_controls_previous_description">Sebelumnya</string>
 
     <!-- v2.0.11: error state server (disamarkan — bukan pemberitahuan pemadaman). -->
-    <string name="server_sanka_putus">Server Sanka Putus</string>
+    <string name="server_sanka_putus">Server Animekompi Putus</string>
     <string name="server_sanka_putus_detail">Server sedang tidak dapat dijangkau. Coba lagi nanti.</string>
     <!-- v2.0.11: ID Instalasi di header Konsol Diagnostik. -->
     <string name="id_instalasi">ID Instalasi: %1$s</string>

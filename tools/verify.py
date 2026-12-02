@@ -449,6 +449,7 @@ RETURN_LABEL_ALLOWLIST = {
     "setOnClickListener", "setOnCheckedChangeListener",
     # konstruktor adapter yang menerima lambda onClick
     "FavoritesHeaderAdapter", "BrowseGridAdapter",
+    "SchedulePreviewAdapter", "ScheduleRowAdapter",
 }
 return_label_pattern = re.compile(r"return@([A-Za-z][A-Za-z0-9_]*)")
 for f in kt_files:
@@ -582,10 +583,10 @@ if not re.search(r"SPLASH_DELAY_MS\s*=\s*0L", _constants):
         "Splash 2 detik dipotong)"
     )
 _app_gradle = (ROOT / "app" / "build.gradle.kts").read_text(encoding="utf-8")
-if not re.search(r"versionCode\s*=\s*18\b", _app_gradle):
-    errors.append("app/build.gradle.kts: versionCode wajib 18 untuk v2.0.13")
-if '"2.0.13"' not in _app_gradle:
-    errors.append('app/build.gradle.kts: versionName wajib "2.0.13"')
+if not re.search(r"versionCode\s*=\s*20\b", _app_gradle):
+    errors.append("app/build.gradle.kts: versionCode wajib 20 untuk v2.0.15")
+if '"2.0.15"' not in _app_gradle:
+    errors.append('app/build.gradle.kts: versionName wajib "2.0.15"')
 
 # ---------- 14. Gerbang v2.0.5 — state error Detail (temuan Minor Cari Bug) ----------
 # Detail gagal (belum ada data) WAJIB menampilkan state error MENETAP +
@@ -847,6 +848,11 @@ if "setReadTimeoutMs(30_000)" not in _video_kt:
 #      model posterUrl (3 getter) + loadPoster + pemuatan langsung
 #      (Riwayat/Detail/player). URL non-poster (token stream, dsb.) TIDAK
 #      boleh lewat fungsi ini.
+#      v2.0.15: ketiga getter kini memakai resolvePosterUrl (path relatif
+#      v11 ditempel base URL; URL absolut dibiarkan; kosong → "") —
+#      rewritePosterHost TETAP ADA untuk pemanggil beku (loadPoster di
+#      AnimeAdapters.kt + VideoPlayActivity.kt) + baris DB lama (host v10
+#      masih hidup dan 301 ke v11); lihat pengecualian §26c.
 _model_kt = (
     JAVA / "animelovers" / "rebornhd" / "data" / "model" / "SankaAnime.kt"
 ).read_text(encoding="utf-8")
@@ -855,11 +861,11 @@ if "fun rewritePosterHost" not in _model_kt:
         "SankaAnime.kt: fungsi rewritePosterHost wajib ada "
         "(tulis ulang v10.animekompi.sbs → v11 — v2.0.7 #1)"
     )
-if _model_kt.count('rewritePosterHost(poster ?: image ?: cover ?: "")') != 3:
+if _model_kt.count('resolvePosterUrl(poster ?: image ?: cover ?: "")') != 3:
     errors.append(
         "SankaAnime.kt: ketiga getter posterUrl (SankaAnime / "
-        "SankaEpisodeItem / SankaDetail) wajib memakai rewritePosterHost "
-        "(v2.0.7 #1)"
+        "SankaEpisodeItem / SankaDetail) wajib memakai resolvePosterUrl "
+        "(v2.0.15 — path relatif v11 ditempel base URL)"
     )
 if '"v11.animekompi.sbs"' not in _model_kt:
     errors.append(
@@ -1439,13 +1445,13 @@ if "-keepattributes Signature" not in _proguard:
         "proguard-rules.pro: guard R8 (keepattributes Signature) wajib "
         "ada — v2.0.7 item 14–16 tidak boleh menyentuh guard"
     )
-if not re.search(r"versionCode\s*=\s*18\b", _app_gradle):
+if not re.search(r"versionCode\s*=\s*20\b", _app_gradle):
     errors.append(
-        "app/build.gradle.kts: versionCode wajib 18 untuk v2.0.13"
+        "app/build.gradle.kts: versionCode wajib 20 untuk v2.0.15"
     )
-if '"2.0.13"' not in _app_gradle:
+if '"2.0.15"' not in _app_gradle:
     errors.append(
-        'app/build.gradle.kts: versionName wajib "2.0.13"'
+        'app/build.gradle.kts: versionName wajib "2.0.15"'
     )
 
 # 18p. DITULIS ULANG di v2.0.8 (item 3): 451/404/410 fail-fast via
@@ -1615,7 +1621,8 @@ if not re.search(
     )
 
 # 19d. Header Blogger (item 4): fetchBloggerUrls memakai
-#      buildBloggerRequest (UA + Referer Sanka, sama seperti ok.ru).
+#      buildBloggerRequest (UA + Referer Animekompi, sama seperti ok.ru).
+#      v2.0.15: Referer ikut sumber baru (dulu SANKA_BASE_URL).
 if "fun buildBloggerRequest" not in _player_repo_kt:
     errors.append(
         "PlayerRepository.kt: buildBloggerRequest wajib ada "
@@ -1631,10 +1638,10 @@ if _player_repo_kt.count('header("User-Agent", OKRU_USER_AGENT)') < 2:
         "PlayerRepository.kt: UA browser wajib di request Blogger DAN "
         "ok.ru (v2.0.8 item 4)"
     )
-if _player_repo_kt.count('header("Referer", Constants.SANKA_BASE_URL)') < 2:
+if _player_repo_kt.count('header("Referer", Constants.ANIMEKOMPI_BASE_URL)') < 2:
     errors.append(
-        "PlayerRepository.kt: Referer Sanka wajib di request Blogger DAN "
-        "ok.ru (v2.0.8 item 4)"
+        "PlayerRepository.kt: Referer Animekompi wajib di request Blogger "
+        "DAN ok.ru (v2.0.8 item 4, v2.0.15)"
     )
 
 # 19e. 0 identifier WebView pemain — SCOPED (bukan grep global
@@ -1958,12 +1965,12 @@ for _h in ("versionName", "Build.MODEL", "Build.VERSION.RELEASE"):
             "(v2.0.9 item 7)"
         )
 
-# 20h. Versi: §13d + §18o naik ke 18 / "2.0.13" (re-assert — gerbang
+# 20h. Versi: §13d + §18o naik ke 20 / "2.0.15" (re-assert — gerbang
 #      versi harus lolos SETELAH bump; pola v2.0.8: §13d ikut naik).
-if not re.search(r"versionCode\s*=\s*18\b", _app_gradle):
-    errors.append("app/build.gradle.kts: versionCode wajib 18 untuk v2.0.13")
-if '"2.0.13"' not in _app_gradle:
-    errors.append('app/build.gradle.kts: versionName wajib "2.0.13"')
+if not re.search(r"versionCode\s*=\s*20\b", _app_gradle):
+    errors.append("app/build.gradle.kts: versionCode wajib 20 untuk v2.0.15")
+if '"2.0.15"' not in _app_gradle:
+    errors.append('app/build.gradle.kts: versionName wajib "2.0.15"')
 
 # 20i (DIPERKUAT v2.0.10 — O-3 Cari Bug v2.0.9): cek pada teks yang
 #      sudah dibuang string/komentarnya (strip_kotlin) — baris yang
@@ -2053,19 +2060,19 @@ for _name, _text in (
 
 # 21b. Error 1 huruf R8 (item 2): `simpleName` = 0 di semua file .kt
 #      (dicek pada teks strip_kotlin — penyebutan di komentar tidak
-#      dihitung), KECUALI SankaWebTransport.kt yang DIBEKUKAN (jangan
-#      disentuh — aturan v2.0.8): di sana tersisa TEPAT 1 pemakaian,
-#      di catch-all sankaErrorReason yang pesannya didahulukan
+#      dihitung), KECUALI AnimekompiTransport.kt (pengganti
+#      SankaWebTransport yang DIHAPUS di v2.0.15): di sana tersisa TEPAT 1
+#      pemakaian, di catch-all sankaErrorReason yang pesannya didahulukan
 #      ("<nama>: <pesan>" — pesan tetap terbaca walau namanya 1 huruf).
 for _f in kt_files:
     _stripped = strip_kotlin(_f.read_text(encoding="utf-8", errors="replace"))
     _n = _stripped.count("simpleName")
-    if _f.name == "SankaWebTransport.kt":
+    if _f.name == "AnimekompiTransport.kt":
         if _n > 1:
             errors.append(
-                "SankaWebTransport.kt: simpleName hanya boleh tersisa 1 "
+                "AnimekompiTransport.kt: simpleName hanya boleh tersisa 1 "
                 "(catch-all sankaErrorReason yang pesannya didahulukan — "
-                "file dibekukan, jangan tambah pemakaian baru — v2.0.10 #2)"
+                "jangan tambah pemakaian baru — v2.0.10 #2, v2.0.15)"
             )
     elif _n > 0:
         errors.append(
@@ -2391,7 +2398,7 @@ try:
 except Exception:
     warnings.append("verify.py §22b: git tidak bisa dijalankan — tidak bisa memastikan google-services.json tidak terindeks")
 
-# 22c. (DIPERBARUI v2.0.13) Gradle: versionCode 18 / "2.0.13";
+# 22c. (DIPERBARUI v2.0.15) Gradle: versionCode 20 / "2.0.15";
 #      BOM 32.7.0 + config-ktx + installations-ktx + auth-ktx +
 #      play-services-auth + facebook-login; plugin google-services
 #      4.4.0. Larangan v2.0.11 atas firebase-auth/play-services-auth/
@@ -2400,10 +2407,10 @@ except Exception:
 _ks_app_gradle = (ROOT / "app" / "build.gradle.kts").read_text(encoding="utf-8")
 _ks_root_gradle = (ROOT / "build.gradle.kts").read_text(encoding="utf-8")
 _ks_toml = (ROOT / "gradle" / "libs.versions.toml").read_text(encoding="utf-8")
-if "versionCode = 18" not in _ks_app_gradle:
-    errors.append("app/build.gradle.kts: versionCode wajib 18 (v2.0.13)")
-if 'versionName = "2.0.13"' not in _ks_app_gradle:
-    errors.append('app/build.gradle.kts: versionName wajib "2.0.13" (v2.0.13)')
+if "versionCode = 20" not in _ks_app_gradle:
+    errors.append("app/build.gradle.kts: versionCode wajib 20 (v2.0.15)")
+if 'versionName = "2.0.15"' not in _ks_app_gradle:
+    errors.append('app/build.gradle.kts: versionName wajib "2.0.15" (v2.0.15)')
 for _ks_dep in (
     "firebase.bom",
     "firebase.config.ktx",
@@ -2565,8 +2572,9 @@ if "Konsol dibuka" in _ks_console and "shortId" not in _ks_console:
     )
 
 # 22h. Larangan abadi: string "Video tidak tersedia" = 0 dan opsi
-#      "Putar lewat website" = 0 di seluruh app/src; berkas BEKU
-#      SankaWebTransport.kt tidak boleh disentuh v2.0.11.
+#      "Putar lewat website" = 0 di seluruh app/src; berkas
+#      SankaWebTransport.kt WAJIB SUDAH DIHAPUS di v2.0.15 (diganti
+#      AnimekompiTransport.kt — pengecualian beku khusus versi ini).
 #      (Frasa "lewat website" masih ada di KOMENTAR lama sebagai catatan
 #      sejarah penghapusan — jadi dicek hanya di baris kode (bukan
 #      baris komentar) + nilai string XML, bukan teks mentah.)
@@ -2596,11 +2604,16 @@ if "Putar lewat website" in _ks_code_text or "Putar lewat website" in _ks_xml_va
         'Opsi/dialog "Putar lewat website" DILARANG — sudah dihapus total '
         "di v2.0.8, jangan dibangun lagi (v2.0.11)"
     )
-_ks_transport = (JAVA / "animelovers" / "rebornhd" / "data" / "api" / "SankaWebTransport.kt").read_text(encoding="utf-8")
-if "KillSwitch" in _ks_transport:
+_ks_transport_path = JAVA / "animelovers" / "rebornhd" / "data" / "api" / "SankaWebTransport.kt"
+if _ks_transport_path.exists():
     errors.append(
-        "SankaWebTransport.kt BEKU — tidak boleh disentuh v2.0.11 "
-        "(v2.0.11 #8)"
+        "SankaWebTransport.kt wajib DIHAPUS di v2.0.15 — diganti "
+        "AnimekompiTransport.kt (transport OkHttp polos, tanpa WebView)"
+    )
+if not (JAVA / "animelovers" / "rebornhd" / "data" / "api" / "AnimekompiTransport.kt").exists():
+    errors.append(
+        "AnimekompiTransport.kt wajib ada di data/api/ — pengganti "
+        "SankaWebTransport.kt (v2.0.15)"
     )
 
 # 22i. Gerbang delta Cari Bug v2.0.11 (F-1/F-2/F-7):
@@ -2736,12 +2749,12 @@ if '"32.7.0"' not in _lg_toml:
         "(v2.0.12 #1)"
     )
 
-# 23b. Versi 18 / "2.0.13" (re-assert §22c — gerbang versi harus
+# 23b. Versi 20 / "2.0.15" (re-assert §22c — gerbang versi harus
 #      lolos SETELAH bump).
-if "versionCode = 18" not in _lg_gradle:
-    errors.append("app/build.gradle.kts: versionCode wajib 18 (v2.0.13)")
-if 'versionName = "2.0.13"' not in _lg_gradle:
-    errors.append('app/build.gradle.kts: versionName wajib "2.0.13" (v2.0.13)')
+if "versionCode = 20" not in _lg_gradle:
+    errors.append("app/build.gradle.kts: versionCode wajib 20 (v2.0.15)")
+if 'versionName = "2.0.15"' not in _lg_gradle:
+    errors.append('app/build.gradle.kts: versionName wajib "2.0.15" (v2.0.15)')
 
 # 23c. FirebaseAuthRepository: signInWithCredential untuk kedua
 #      provider (Google + Facebook) + signOut membersihkan Prefs
@@ -3084,11 +3097,11 @@ if "isEcchiUnlocked()" not in _lg_home_kt:
         "(v2.0.13 #2)"
     )
 
-# 24c. Versi 18 / "2.0.13".
-if "versionCode = 18" not in _lg_gradle:
-    errors.append("app/build.gradle.kts: versionCode wajib 18 (v2.0.13)")
-if 'versionName = "2.0.13"' not in _lg_gradle:
-    errors.append('app/build.gradle.kts: versionName wajib "2.0.13" (v2.0.13)')
+# 24c. Versi 20 / "2.0.15".
+if "versionCode = 20" not in _lg_gradle:
+    errors.append("app/build.gradle.kts: versionCode wajib 20 (v2.0.15)")
+if 'versionName = "2.0.15"' not in _lg_gradle:
+    errors.append('app/build.gradle.kts: versionName wajib "2.0.15" (v2.0.15)')
 
 # 24d. (a) App Secret TIDAK ada di repo (re-assert §23g); (b) token di
 #      strings.xml BUKAN App ID (pemeriksaan kewarasan — token dan App
@@ -3116,6 +3129,948 @@ if _lg_token_match and _lg_app_id_match:
         errors.append(
             "strings.xml: facebook_client_token TIDAK BOLEH sama dengan "
             "facebook_app_id — keduanya nilai berbeda (v2.0.13 §24d)"
+        )
+
+# ---------- v2.0.14 (fitur baru: Jadwal Tayang + Countdown, desain final mockup v5) ----------
+
+def _nt_no_diff(rel_paths):
+    """True bila worktree sama dengan basis ff13f47 untuk path-path itu.
+    None bila git/basis tidak bisa dijalankan (pemanggil mengubah jadi warning).
+    Cermin _lg_no_diff (§23j) — basisnya ff13f47 (v2.0.13)."""
+    try:
+        _nt_ok = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet",
+             "ff13f47^{commit}"],
+            capture_output=True, text=True, timeout=15,
+        )
+        if _nt_ok.returncode != 0:
+            return None
+        _nt_r = subprocess.run(
+            ["git", "-C", str(ROOT), "diff", "--quiet", "ff13f47", "--"] + rel_paths,
+            capture_output=True, text=True, timeout=15,
+        )
+        return True if _nt_r.returncode == 0 else (False if _nt_r.returncode == 1 else None)
+    except Exception:
+        return None
+
+
+def _nt_read(path, label):
+    """Baca file baru v2.0.14 — hilang = error (bukan crash traceback)."""
+    if not path.exists():
+        errors.append(f"{label} tidak ada (v2.0.14)")
+        return ""
+    return path.read_text(encoding="utf-8")
+
+
+_nt_gradle = (ROOT / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+_nt_repo = _nt_read(
+    JAVA / "animelovers" / "rebornhd" / "data" / "repo" / "SankaRepository.kt",
+    "SankaRepository.kt",
+)
+_nt_model = _nt_read(
+    JAVA / "animelovers" / "rebornhd" / "data" / "model" / "SankaSchedule.kt",
+    "SankaSchedule.kt",
+)
+_nt_countdown = _nt_read(
+    JAVA / "animelovers" / "rebornhd" / "util" / "ScheduleCountdown.kt",
+    "ScheduleCountdown.kt",
+)
+_nt_home_frag = _nt_read(
+    JAVA / "animelovers" / "rebornhd" / "ui" / "main" / "home" / "HomeFragment.kt",
+    "HomeFragment.kt",
+)
+_nt_jadwal_act = _nt_read(
+    JAVA / "animelovers" / "rebornhd" / "ui" / "schedule" / "JadwalActivity.kt",
+    "JadwalActivity.kt",
+)
+_nt_preview_ad = _nt_read(
+    JAVA / "animelovers" / "rebornhd" / "ui" / "adapter" / "SchedulePreviewAdapter.kt",
+    "SchedulePreviewAdapter.kt",
+)
+_nt_row_ad = _nt_read(
+    JAVA / "animelovers" / "rebornhd" / "ui" / "adapter" / "ScheduleRowAdapter.kt",
+    "ScheduleRowAdapter.kt",
+)
+_nt_manifest = (ROOT / "app" / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")
+_nt_frag_home_xml = _nt_read(
+    RES / "layout" / "fragment_home.xml", "fragment_home.xml",
+)
+_nt_row_xml = _nt_read(
+    RES / "layout" / "item_schedule_row.xml", "item_schedule_row.xml",
+)
+_nt_preview_xml = _nt_read(
+    RES / "layout" / "item_schedule_preview.xml", "item_schedule_preview.xml",
+)
+_nt_jadwal_xml = _nt_read(
+    RES / "layout" / "activity_jadwal.xml", "activity_jadwal.xml",
+)
+_nt_heading_xml = _nt_read(
+    RES / "layout" / "item_schedule_heading.xml", "item_schedule_heading.xml",
+)
+
+# 25a. Versi 20 / "2.0.15" (naik dari 19 / "2.0.14" di v2.0.15).
+if "versionCode = 20" not in _nt_gradle:
+    errors.append("app/build.gradle.kts: versionCode wajib 20 (v2.0.15)")
+if 'versionName = "2.0.15"' not in _nt_gradle:
+    errors.append('app/build.gradle.kts: versionName wajib "2.0.15" (v2.0.15)')
+
+# 25b. Endpoint + model + cache jadwal (PRD §B1 — v2.0.15: sumber
+#      diganti total ke API Animekompi v11).
+if 'transport.getJson("api/schedule")' not in _nt_repo:
+    errors.append(
+        "SankaRepository.kt: schedule() wajib memanggil "
+        'transport.getJson("api/schedule") (v2.0.15 #1)'
+    )
+if "SankaScheduleDay" not in _nt_model or "SankaScheduleItem" not in _nt_model:
+    errors.append(
+        "SankaSchedule.kt: SankaScheduleDay + SankaScheduleItem wajib ada "
+        "(v2.0.15 #1)"
+    )
+if 'cached("schedule", TTL_HOME_MS)' not in _nt_repo:
+    errors.append(
+        "SankaRepository.kt: schedule() wajib lewat "
+        'cached("schedule", TTL_HOME_MS) (v2.0.15 #1)'
+    )
+if "resolvePosterUrl" not in _nt_model:
+    errors.append(
+        "SankaSchedule.kt: poster item jadwal wajib lewat resolvePosterUrl "
+        "(path relatif v11 ditempel base URL — v2.0.15 #1)"
+    )
+
+# 25c. Desain v5 + Revisi 1 (PRD §B2–3): countdown + posisi +
+# "Lainnya" + heading hari + hanya-segera-rilis + larangan.
+if "formatCountdown" not in _nt_countdown:
+    errors.append(
+        "util/ScheduleCountdown.kt: formatCountdown wajib ada (v2.0.14 #3)"
+    )
+# Revisi 1: literal "Sudah tayang" TIDAK BOLEH muncul di mana pun di
+# app/src/main — termasuk komentar. String + warna kedaluwarsa sudah
+# dihapus dari resources.
+_nt_all_src_c = ""
+for _nt_f_c in (ROOT / "app" / "src").rglob("*"):
+    if _nt_f_c.suffix in (".kt", ".xml"):
+        _nt_all_src_c += _nt_f_c.read_text(encoding="utf-8", errors="replace") + "\n"
+if "Sudah tayang" in _nt_all_src_c:
+    errors.append(
+        'Literal "Sudah tayang" DILARANG di seluruh app/src/main '
+        "(termasuk komentar) — jadwal hanya berisi yang segera rilis "
+        "(v2.0.14 Revisi 1 #9)"
+    )
+for _nt_dead_name in ("sudah_tayang", "jadwal_sudah_tayang", "dayTextJadwal"):
+    if _nt_dead_name in _nt_all_src_c:
+        errors.append(
+            f"{_nt_dead_name} DILARANG di seluruh app/src/main — "
+            "string/warna/id kedaluwarsa + baris hari sudah dihapus "
+            "(v2.0.14 Revisi 1 #9/#3)"
+        )
+for _nt_dead_fn in ("todayItems", "todayDayName", "weekdayRows"):
+    if _nt_dead_fn in _nt_all_src_c:
+        errors.append(
+            f"{_nt_dead_fn} DILARANG di seluruh app/src/main — fungsi "
+            "lama sudah dihapus, jangan biarkan kode mati "
+            "(v2.0.14 Revisi 1 #3)"
+        )
+# "ScheduleRow" saja yang dilarang (kelas data lama) — BUKAN
+# ScheduleRowAdapter / ScheduleRowBinding (nama sah yang masih dipakai).
+if re.search(r"ScheduleRow(?!Adapter|Binding)", _nt_all_src_c):
+    errors.append(
+        "ScheduleRow DILARANG di seluruh app/src/main — kelas baris "
+        "lama sudah dihapus (diganti ScheduleDaySection) "
+        "(v2.0.14 Revisi 1 #3)"
+    )
+if "R.string.sudah_tayang" in _nt_preview_ad or "R.string.sudah_tayang" in _nt_row_ad:
+    errors.append(
+        "R.string.sudah_tayang DILARANG di adapter jadwal — null "
+        "hitung mundur tidak dipetakan ke teks apa pun "
+        "(v2.0.14 Revisi 1 #9)"
+    )
+# Heading hari (Revisi 1): layout ADA + TextView 16sp; adapter 2 view type.
+if "TextView" not in _nt_heading_xml or "16sp" not in _nt_heading_xml:
+    errors.append(
+        "item_schedule_heading.xml: wajib ada dan mengandung TextView "
+        "16sp (heading hari, v2.0.14 Revisi 1 #3)"
+    )
+if "TYPE_HEADING" not in _nt_row_ad or "getItemViewType" not in _nt_row_ad:
+    errors.append(
+        "ScheduleRowAdapter.kt: TYPE_HEADING + getItemViewType wajib "
+        "ada (2 view type: heading + baris, v2.0.14 Revisi 1 #3)"
+    )
+# Fungsi baru (Revisi 1): ada di ScheduleCountdown + dipakai layarnya.
+if "fun upcomingSections" not in _nt_countdown:
+    errors.append(
+        "util/ScheduleCountdown.kt: upcomingSections wajib ada "
+        "(v2.0.14 Revisi 1 #3)"
+    )
+if "upcomingSectionsFromSlots(" not in _nt_jadwal_act:
+    errors.append(
+        "JadwalActivity.kt: wajib memakai upcomingSectionsFromSlots "
+        "(dari slot — v2.0.15: overload upcomingSections bentrok JVM, "
+        "dipindah ke nama ini)"
+    )
+if "fun upcomingPreview" not in _nt_countdown:
+    errors.append(
+        "util/ScheduleCountdown.kt: upcomingPreview wajib ada "
+        "(v2.0.14 Revisi 1 #2)"
+    )
+if "upcomingPreview(" not in _nt_home_frag:
+    errors.append(
+        "HomeFragment.kt: wajib memakai upcomingPreview "
+        "(v2.0.14 Revisi 1 #2)"
+    )
+# tick mengembalikan daftar kedaluwarsa (Revisi 1 — v2.0.15: daftar
+# slot pengganti, bukan item mentah).
+for _nt_tick_name, _nt_tick_text in (
+    ("SchedulePreviewAdapter.kt", _nt_preview_ad),
+    ("ScheduleRowAdapter.kt", _nt_row_ad),
+):
+    if "fun tick(now: Long): List<WeeklySlot>" not in _nt_tick_text:
+        errors.append(
+            f"{_nt_tick_name}: fun tick(now: Long): "
+            "List<WeeklySlot> wajib ada (tick mengembalikan daftar "
+            "kedaluwarsa — slot pengganti minggu depan, v2.0.15)"
+        )
+# Refresh Beranda saat kedaluwarsa (Revisi 1): homeFresh() di kedua
+# layar + onResume Beranda membaca ulang homeCached().
+if "homeFresh()" not in _nt_home_frag:
+    errors.append(
+        "HomeFragment.kt: homeFresh() wajib ada (refresh Beranda saat "
+        "ada judul kedaluwarsa, v2.0.14 Revisi 1 #12)"
+    )
+if "homeFresh()" not in _nt_jadwal_act:
+    errors.append(
+        "JadwalActivity.kt: homeFresh() wajib ada (refresh Beranda "
+        "saat ada judul kedaluwarsa, v2.0.14 Revisi 1 #12)"
+    )
+_nt_or_i = _nt_home_frag.find("override fun onResume()")
+_nt_or_end = _nt_home_frag.find("\n    }\n", _nt_or_i) if _nt_or_i != -1 else -1
+_nt_or_body = _nt_home_frag[_nt_or_i:_nt_or_end] if _nt_or_i != -1 and _nt_or_end != -1 else ""
+if "homeCached()" not in _nt_or_body:
+    errors.append(
+        "HomeFragment.kt: onResume wajib membaca ulang homeCached() "
+        "(Beranda segar saat kembali dari halaman Jadwal, "
+        "v2.0.14 Revisi 1 #12)"
+    )
+for _nt_ticker_name, _nt_ticker_text in (
+    ("HomeFragment.kt", _nt_home_frag),
+    ("JadwalActivity.kt", _nt_jadwal_act),
+):
+    if "delay(1_000L)" not in _nt_ticker_text or "repeatOnLifecycle" not in _nt_ticker_text:
+        errors.append(
+            f"{_nt_ticker_name}: ticker 1 detik wajib (delay(1_000L) dalam "
+            "repeatOnLifecycle STARTED, v2.0.14 #2/#3)"
+        )
+if "recycler_view_jadwal" not in _nt_frag_home_xml or "lainnyajadwal" not in _nt_frag_home_xml:
+    errors.append(
+        "fragment_home.xml: id recycler_view_jadwal + lainnyajadwal wajib "
+        "ada (v2.0.14 #2)"
+    )
+_nt_i_jadwal = _nt_frag_home_xml.find("recycler_view_jadwal")
+_nt_i_update = _nt_frag_home_xml.find("layout_update")
+if _nt_i_jadwal != -1 and _nt_i_update != -1 and _nt_i_jadwal > _nt_i_update:
+    errors.append(
+        "fragment_home.xml: section Jadwal wajib DI ATAS Episode Baru "
+        "(recycler_view_jadwal sebelum layout_update, v2.0.14 #2)"
+    )
+if ".ui.schedule.JadwalActivity" not in _nt_manifest:
+    errors.append(
+        "AndroidManifest.xml: JadwalActivity wajib terdaftar (v2.0.14 #3)"
+    )
+if "105dp" not in _nt_row_xml or "135dp" not in _nt_row_xml or "18sp" not in _nt_row_xml:
+    errors.append(
+        "item_schedule_row.xml: poster 105dp × 135dp + judul 18sp wajib "
+        "ada (v2.0.14 #3)"
+    )
+for _nt_ls_label, _nt_ls_text in (
+    ("strings.xml", _strings_xml),
+    ("fragment_home.xml", _nt_frag_home_xml),
+    ("item_schedule_preview.xml", _nt_preview_xml),
+    ("item_schedule_row.xml", _nt_row_xml),
+    ("activity_jadwal.xml", _nt_jadwal_xml),
+    ("SchedulePreviewAdapter.kt", _nt_preview_ad),
+    ("ScheduleRowAdapter.kt", _nt_row_ad),
+    ("JadwalActivity.kt", _nt_jadwal_act),
+):
+    if "Lihat Semua" in _nt_ls_text:
+        errors.append(
+            f"{_nt_ls_label}: string 'Lihat Semua' DILARANG — yang dipakai "
+            "'Lainnya' (v2.0.14 #2)"
+        )
+for _nt_src_file in (ROOT / "app" / "src").rglob("*"):
+    if _nt_src_file.suffix not in (".kt", ".xml"):
+        continue
+    if "images.weserv.nl" in _nt_src_file.read_text(encoding="utf-8", errors="replace"):
+        errors.append(
+            f"{_nt_src_file.name}: mengandung 'images.weserv.nl' — proxy "
+            "mockup DILARANG di aplikasi (v2.0.14)"
+        )
+for _nt_dt_label, _nt_dt_text in (
+    ("ScheduleCountdown.kt", _nt_countdown),
+    ("SchedulePreviewAdapter.kt", _nt_preview_ad),
+    ("ScheduleRowAdapter.kt", _nt_row_ad),
+    ("JadwalActivity.kt", _nt_jadwal_act),
+):
+    if "DateTimeFormatter.ofPattern" in _nt_dt_text or "SimpleDateFormat" in _nt_dt_text:
+        errors.append(
+            f"{_nt_dt_label}: DateTimeFormatter.ofPattern/SimpleDateFormat "
+            "DILARANG — tidak ada tanggal yang diformat (v2.0.14 #4)"
+        )
+if "TabLayout" in _nt_frag_home_xml:
+    errors.append(
+        "fragment_home.xml: TabLayout DILARANG — tidak ada tab hari di "
+        "desain v5 (v2.0.14 #3)"
+    )
+# Revisi 2: section selalu tampil — TextView kosong jadwalEmpty di
+# fragment_home.xml (teks reuse, 14sp, darker_gray); keputusan tampil
+# previewState di ScheduleCountdown + dipakai HomeFragment; GONE
+# untuk layoutJadwal hanya di hideScheduleSection (jalur tanpa-data);
+# "Lainnya" tetap membuka JadwalActivity tanpa kondisi preview-kosong.
+_nt_je_i = _nt_frag_home_xml.find("jadwalEmpty")
+_nt_je_block = _nt_frag_home_xml[_nt_je_i:_nt_je_i + 700] if _nt_je_i != -1 else ""
+if (
+    _nt_je_i == -1
+    or "@string/tidak_ada_anime_rilis" not in _nt_je_block
+    or "14sp" not in _nt_je_block
+    or "darker_gray" not in _nt_je_block
+):
+    errors.append(
+        "fragment_home.xml: jadwalEmpty wajib ada dengan "
+        'android:text="@string/tidak_ada_anime_rilis" + 14sp + '
+        "darker_gray (teks kosong preview, v2.0.14 Revisi 2 #1)"
+    )
+if "enum class SchedulePreviewState" not in _nt_countdown:
+    errors.append(
+        "util/ScheduleCountdown.kt: enum SchedulePreviewState wajib "
+        "ada (WITH_ITEMS/EMPTY/NO_DATA, v2.0.14 Revisi 2 #3)"
+    )
+if "fun previewState" not in _nt_countdown:
+    errors.append(
+        "util/ScheduleCountdown.kt: fun previewState wajib ada "
+        "(keputusan tampil preview, v2.0.14 Revisi 2 #3)"
+    )
+if "previewState(" not in _nt_home_frag:
+    errors.append(
+        "HomeFragment.kt: wajib memakai previewState "
+        "(v2.0.14 Revisi 2 #2)"
+    )
+_nt_gone_n = len(
+    re.findall(r"layoutJadwal\?*\.visibility = View\.GONE", _nt_home_frag)
+)
+if _nt_gone_n != 1:
+    errors.append(
+        "HomeFragment.kt: 'layoutJadwal.visibility = View.GONE' wajib "
+        f"tepat 1 kemunculan (hanya di hideScheduleSection — jalur "
+        f"tanpa-data), dapat {_nt_gone_n} (v2.0.14 Revisi 2 #2)"
+    )
+_nt_ln_i = _nt_home_frag.find("lainnyajadwal.setOnClickListener")
+_nt_ln_block = _nt_home_frag[_nt_ln_i:_nt_ln_i + 300] if _nt_ln_i != -1 else ""
+if (
+    _nt_ln_i == -1
+    or "JadwalActivity.start(" not in _nt_ln_block
+    or "if (" in _nt_ln_block
+    or "if(" in _nt_ln_block
+    or "previewState" in _nt_ln_block
+    or "isEmpty" in _nt_ln_block
+):
+    errors.append(
+        "HomeFragment.kt: lainnyajadwal.setOnClickListener wajib ada "
+        "dan memanggil JadwalActivity.start(...) TANPA kondisi "
+        "preview-kosong ('Lainnya' tetap aktif saat preview "
+        "menampilkan teks kosong, v2.0.14 Revisi 2 #1)"
+    )
+# 25d. Guard file beku: diff = 0 vs basis ff13f47 (v2.0.13);
+#      manifest BOLEH berubah HANYA dengan SATU entri <activity>
+#      JadwalActivity, TANPA permission baru; re-assert "Video tidak
+#      tersedia" = 0. Revisi 1: manifest TIDAK disentuh sama sekali
+#      (JadwalActivity sudah terdaftar di build pertama v2.0.14) —
+#      guard jumlah activity = 9 + diff hanya JadwalActivity di bawah
+#      ini sudah mengunci keadaan itu (diff = 0 terhadap keadaan
+#      build pertama).
+#      v2.0.15: SankaWebTransport.kt + PlayerRepository.kt +
+#      AnimeloversApp.kt PINDAH ke §26e (dibuka khusus versi ini —
+#      transport dihapus, pemetaan sumber episode berubah, wiring
+#      AnimeloversApp satu tempat).
+#      v2.0.15 Revisi 3 (R3-3): DetailActivity.kt + EpisodeActivity.kt
+#      PINDAH ke §26e/§27c (dibuka HANYA untuk dialog episode) —
+#      keduanya TIDAK ADA di daftar di bawah ini.
+_nt_frozen = _nt_no_diff(
+    [
+        "app/src/main/java/animelovers/rebornhd/util/KillSwitch.kt",
+        "app/src/main/java/animelovers/rebornhd/util/KillSwitchLogic.kt",
+        "app/src/main/java/animelovers/rebornhd/data/auth",
+        "app/src/main/java/animelovers/rebornhd/ui/player",
+        "app/src/main/java/animelovers/rebornhd/ui/episode/LainnyaActivity.kt",
+        "app/src/main/java/animelovers/rebornhd/ui/settings/SettingActivity.kt",
+        "app/src/main/java/animelovers/rebornhd/ui/main/MainActivity.kt",
+        "app/src/main/java/animelovers/rebornhd/ui/splash/SplashActivity.kt",
+        "app/src/main/java/animelovers/rebornhd/ui/adapter/AnimeAdapters.kt",
+    ],
+)
+if _nt_frozen is False:
+    errors.append(
+        "File beku berubah terhadap basis ff13f47 — KillSwitch / "
+        "auth / player / Lainnya / "
+        "Setting / Main / Splash / AnimeAdapters TIDAK "
+        "BOLEH disentuh di v2.0.15 (PRD §25d — SankaWebTransport / "
+        "PlayerRepository / AnimeloversApp pindah ke §26e; "
+        "Detail / Episode pindah ke §26e/§27c)"
+    )
+elif _nt_frozen is None:
+    warnings.append(
+        "verify.py §25d: git diff gagal — tidak bisa memastikan file beku "
+        "tidak berubah"
+    )
+_nt_activity_count = len(re.findall(r"<activity\b", _nt_manifest))
+if _nt_activity_count != 9:
+    errors.append(
+        "AndroidManifest.xml: jumlah <activity> wajib 9 (8 lama + "
+        f"JadwalActivity), dapat {_nt_activity_count} (v2.0.14 #3)"
+    )
+_nt_perms = set(
+    re.findall(r'<uses-permission\s+android:name="([^"]+)"', _nt_manifest)
+)
+_nt_known_perms = {
+    "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.WAKE_LOCK",
+    "android.permission.WRITE_EXTERNAL_STORAGE",
+}
+if _nt_perms - _nt_known_perms:
+    errors.append(
+        "AndroidManifest.xml: permission baru DILARANG "
+        f"(dapat {_nt_perms - _nt_known_perms}, v2.0.14 #3)"
+    )
+try:
+    _nt_md_ok = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet",
+         "ff13f47^{commit}"],
+        capture_output=True, text=True, timeout=15,
+    )
+    if _nt_md_ok.returncode != 0:
+        warnings.append(
+            "verify.py §25d: git rev-parse ff13f47 gagal — tidak bisa "
+            "memastikan manifest hanya +1 activity"
+        )
+    else:
+        _nt_md = subprocess.run(
+            ["git", "-C", str(ROOT), "diff", "ff13f47", "--",
+             "app/src/main/AndroidManifest.xml"],
+            capture_output=True, text=True, timeout=15,
+        )
+        if _nt_md.returncode != 0:
+            warnings.append(
+                "verify.py §25d: git diff gagal — tidak bisa memastikan "
+                "manifest hanya +1 activity"
+            )
+        else:
+            _nt_added = [
+                line[1:] for line in _nt_md.stdout.splitlines()
+                if line.startswith("+") and not line.startswith("+++")
+            ]
+            if _nt_added:
+                if not any("JadwalActivity" in line for line in _nt_added):
+                    errors.append(
+                        "AndroidManifest.xml: diff terhadap ff13f47 wajib "
+                        "tentang JadwalActivity (v2.0.14 #3)"
+                    )
+                if any("uses-permission" in line for line in _nt_added):
+                    errors.append(
+                        "AndroidManifest.xml: permission baru DILARANG "
+                        "(v2.0.14 #3)"
+                    )
+except Exception:
+    warnings.append(
+        "verify.py §25d: git tidak bisa dijalankan — tidak bisa memastikan "
+        "manifest hanya +1 activity"
+    )
+_nt_all_src = ""
+for _nt_f in (ROOT / "app" / "src").rglob("*"):
+    if _nt_f.suffix in (".kt", ".xml"):
+        _nt_all_src += _nt_f.read_text(encoding="utf-8", errors="replace") + "\n"
+if "Video tidak tersedia" in _nt_all_src:
+    errors.append(
+        'String "Video tidak tersedia" DILARANG SELAMANYA — bukan solusi '
+        "(v2.0.14, keputusan Faygo)"
+    )
+
+# ---------- v2.0.15 (ganti sumber total: Sanka → API Animekompi v11) ----------
+
+_nf_const = _nt_read(
+    JAVA / "animelovers" / "rebornhd" / "util" / "Constants.kt",
+    "Constants.kt",
+)
+_nf_transport = _nt_read(
+    JAVA / "animelovers" / "rebornhd" / "data" / "api" / "AnimekompiTransport.kt",
+    "AnimekompiTransport.kt",
+)
+
+# 26a. Versi 20 / "2.0.15" (re-assert §25a).
+if "versionCode = 20" not in _nt_gradle:
+    errors.append("app/build.gradle.kts: versionCode wajib 20 (v2.0.15 §26a)")
+if 'versionName = "2.0.15"' not in _nt_gradle:
+    errors.append('app/build.gradle.kts: versionName wajib "2.0.15" (v2.0.15 §26a)')
+
+# 26b. Endpoint v11 + transport baru + cache jadwal + poster base URL.
+if 'ANIMEKOMPI_BASE_URL = "https://v11.animekompi.sbs/"' not in _nf_const:
+    errors.append(
+        'Constants.kt: ANIMEKOMPI_BASE_URL wajib '
+        '"https://v11.animekompi.sbs/" (v2.0.15 §26b)'
+    )
+if "SANKA_BASE_URL" in _nf_const:
+    errors.append(
+        "Constants.kt: SANKA_BASE_URL wajib SUDAH DIHAPUS — diganti "
+        "ANIMEKOMPI_BASE_URL (v2.0.15 §26b)"
+    )
+for _nf_call in (
+    'transport.getJson("api/home")',
+    'transport.getJson("api/anime?q=',
+    'transport.getJson("api/anime/${encodeSegment(slug)}")',
+    'transport.getJson("api/episodes/${encodeSegment(slug)}")',
+    'transport.getJson("api/episodes/${encodeSegment(slug)}/mirrors")',
+    'transport.getJson("api/episodes/latest?page=',
+    'transport.getJson("api/schedule")',
+):
+    if _nf_call not in _nt_repo:
+        errors.append(
+            f"SankaRepository.kt: panggilan {_nf_call} wajib ada "
+            "(endpoint v11, v2.0.15 §26b)"
+        )
+if "class AnimekompiTransport" not in _nf_transport:
+    errors.append(
+        "AnimekompiTransport.kt: class AnimekompiTransport wajib ada "
+        "(transport OkHttp polos pengganti SankaWebTransport, v2.0.15 §26b)"
+    )
+if 'cached("schedule"' not in _nt_repo or "TTL_HOME_MS" not in _nt_repo:
+    errors.append(
+        "SankaRepository.kt: schedule() wajib lewat cached(\"schedule\" "
+        "+ TTL_HOME_MS (v2.0.15 §26b)"
+    )
+if "resolvePosterUrl" not in _nt_model:
+    errors.append(
+        "SankaSchedule.kt: poster item jadwal wajib lewat resolvePosterUrl "
+        "(path relatif ditempel base URL, v2.0.15 §26b)"
+    )
+if "ANIMEKOMPI_BASE_URL" not in _model_kt:
+    errors.append(
+        "SankaAnime.kt: resolvePosterUrl wajib menempel "
+        "ANIMEKOMPI_BASE_URL ke path relatif (v2.0.15 §26b)"
+    )
+
+# 26c. Nol host Sanka + nol nama transport lama + nol frasa larangan.
+#      PENGECUALIAN TERDOKUMENTASI (satu-satunya): "v10.animekompi"
+#      BOLEH muncul TEPAT 3× dan HANYA di SankaAnime.kt — isi badan
+#      fungsi rewritePosterHost yang DIPERTAHANKAN untuk pemanggil beku
+#      (loadPoster AnimeAdapters.kt + VideoPlayActivity.kt) + baris DB
+#      lama; host v10 masih hidup dan 301 ke v11 (terverifikasi live).
+#      Di luar itu = 0 mutlak. Komentar penjelas di file lain sudah
+#      ditulis ulang supaya tidak mengandung nama-nama ini (v2.0.15).
+_nf_src_text = ""
+_nf_v10_files: dict[str, int] = {}
+for _nf_f in (ROOT / "app" / "src").rglob("*"):
+    if _nf_f.suffix not in (".kt", ".xml", ".kts"):
+        continue
+    _nf_t = _nf_f.read_text(encoding="utf-8", errors="replace")
+    _nf_src_text += _nf_t + "\n"
+    _nf_n = _nf_t.count("v10.animekompi")
+    if _nf_n:
+        _nf_v10_files[str(_nf_f.relative_to(ROOT))] = _nf_n
+for _nf_zero in ("sankavollerei.web.id", "SankaWebTransport", "images.weserv.nl"):
+    if _nf_zero in _nf_src_text:
+        errors.append(
+            f'"{_nf_zero}" = 0 di seluruh app/src — masih ditemukan '
+            "(v2.0.15 §26c)"
+        )
+if sum(_nf_v10_files.values()) != 3 or set(_nf_v10_files) != {
+    "app/src/main/java/animelovers/rebornhd/data/model/SankaAnime.kt"
+}:
+    errors.append(
+        '"v10.animekompi" hanya boleh muncul TEPAT 3× dan HANYA di '
+        f"SankaAnime.kt (badan rewritePosterHost, pengecualian §26c) — "
+        f"dapat {_nf_v10_files} (v2.0.15 §26c)"
+    )
+if "Sudah tayang" in _nf_src_text:
+    errors.append(
+        'Literal "Sudah tayang" DILARANG di seluruh app/src '
+        "(re-assert v2.0.15 §26c)"
+    )
+if "Video tidak tersedia" in _nf_src_text:
+    errors.append(
+        'String "Video tidak tersedia" DILARANG SELAMANYA — bukan solusi '
+        "(re-assert v2.0.15 §26c)"
+    )
+if "Putar lewat website" in _ks_code_text or "Putar lewat website" in _ks_xml_values:
+    errors.append(
+        'Opsi/dialog "Putar lewat website" DILARANG — sudah dihapus total '
+        "di v2.0.8, jangan dibangun lagi (re-assert v2.0.15 §26c)"
+    )
+for _nf_dt_label, _nf_dt_text in (
+    ("ScheduleCountdown.kt", _nt_countdown),
+    ("SchedulePreviewAdapter.kt", _nt_preview_ad),
+    ("ScheduleRowAdapter.kt", _nt_row_ad),
+    ("JadwalActivity.kt", _nt_jadwal_act),
+):
+    if "DateTimeFormatter.ofPattern" in _nf_dt_text or "SimpleDateFormat" in _nf_dt_text:
+        errors.append(
+            f"{_nf_dt_label}: DateTimeFormatter.ofPattern/SimpleDateFormat "
+            "DILARANG — tidak ada tanggal yang diformat "
+            "(re-assert v2.0.15 §26c)"
+        )
+
+# 26d. Jadwal mingguan + desain (re-assert §25c + fungsi slot baru).
+if "fun nextSlotMs" not in _nt_countdown:
+    errors.append(
+        "util/ScheduleCountdown.kt: fun nextSlotMs wajib ada — slot "
+        "minggu ini dari hari + jam tercatat (v2.0.15 §26d)"
+    )
+if "fun weeklySlots" not in _nt_countdown:
+    errors.append(
+        "util/ScheduleCountdown.kt: fun weeklySlots wajib ada — 7 hari "
+        "→ slot berikutnya tiap hari (v2.0.15 §26d)"
+    )
+if "data class WeeklySlot" not in _nt_countdown:
+    errors.append(
+        "util/ScheduleCountdown.kt: data class WeeklySlot wajib ada "
+        "(v2.0.15 §26d)"
+    )
+if "weeklySlots(" not in _nt_home_frag:
+    errors.append(
+        "HomeFragment.kt: wajib memakai weeklySlots "
+        "(v2.0.15 §26d)"
+    )
+if "weeklySlots(" not in _nt_jadwal_act:
+    errors.append(
+        "JadwalActivity.kt: wajib memakai weeklySlots "
+        "(v2.0.15 §26d)"
+    )
+if _nt_countdown.count("slots: List<WeeklySlot>") < 3:
+    errors.append(
+        "util/ScheduleCountdown.kt: upcomingPreview + "
+        "upcomingSectionsFromSlots + previewState wajib menerima "
+        "List<WeeklySlot> (slot, bukan item mentah — v2.0.15 §26d)"
+    )
+if (
+    _nt_je_i == -1
+    or "@string/tidak_ada_anime_rilis" not in _nt_je_block
+    or "14sp" not in _nt_je_block
+    or "darker_gray" not in _nt_je_block
+):
+    errors.append(
+        "fragment_home.xml: jadwalEmpty wajib ada dengan "
+        'android:text="@string/tidak_ada_anime_rilis" + 14sp + '
+        "darker_gray (re-assert v2.0.15 §26d)"
+    )
+if "enum class SchedulePreviewState" not in _nt_countdown or "fun previewState" not in _nt_countdown:
+    errors.append(
+        "util/ScheduleCountdown.kt: SchedulePreviewState + previewState "
+        "wajib ada (re-assert v2.0.15 §26d)"
+    )
+if "previewState(" not in _nt_home_frag:
+    errors.append(
+        "HomeFragment.kt: wajib memakai previewState "
+        "(re-assert v2.0.15 §26d)"
+    )
+if _nt_i_jadwal == -1 or _nt_i_update == -1 or _nt_i_jadwal > _nt_i_update:
+    errors.append(
+        "fragment_home.xml: section Jadwal wajib DI ATAS Episode Baru "
+        "(recycler_view_jadwal sebelum layout_update — re-assert "
+        "v2.0.15 §26d)"
+    )
+if ".ui.schedule.JadwalActivity" not in _nt_manifest:
+    errors.append(
+        "AndroidManifest.xml: JadwalActivity wajib terdaftar "
+        "(re-assert v2.0.15 §26d)"
+    )
+# Manifest: diff vs ff13f47 adalah entri JadwalActivity dari v2.0.14
+# (7 baris) — di v2.0.15 TIDAK ADA perubahan manifest baru; yang
+# dikunci di sini: jumlah activity tetap 9 + tanpa permission baru
+# (isi diff sudah dikunci §25d di atas).
+if _nt_activity_count != 9:
+    errors.append(
+        "AndroidManifest.xml: jumlah <activity> wajib 9 "
+        f"(re-assert v2.0.15 §26d), dapat {_nt_activity_count}"
+    )
+if _nt_perms - _nt_known_perms:
+    errors.append(
+        "AndroidManifest.xml: permission baru DILARANG "
+        f"(re-assert v2.0.15 §26d), dapat {_nt_perms - _nt_known_perms}"
+    )
+if "Lihat Semua" in _nt_all_src:
+    errors.append(
+        "String 'Lihat Semua' DILARANG — yang dipakai 'Lainnya' "
+        "(re-assert v2.0.15 §26d)"
+    )
+if _player_repo_kt.count("ok.ru") < 1 or _player_repo_kt.count("Samehadaku") < 1:
+    errors.append(
+        "PlayerRepository.kt: lapis ok.ru + Samehadaku wajib TETAP ADA "
+        "(fallback dipertahankan, bukan dihapus — v2.0.15 §26d)"
+    )
+
+# 26e. Guard file beku vs ff13f47 (0 diff) + pengecualian wiring
+#      AnimeloversApp.kt + re-assert google-services.json tak terindeks.
+#      DIBUKA khusus versi ini (bukan pelanggaran): SankaWebTransport.kt
+#      (DIHAPUS) + PlayerRepository.kt (pemetaan sumber episode berubah)
+#      — keduanya TIDAK ADA di daftar di bawah ini.
+#      DIBUKA khusus v2.0.15 Revisi 3 (R3-3, dialog episode): DetailActivity.kt
+#      + EpisodeActivity.kt — DIBUKA HANYA untuk dialog (openPlayer);
+#      keduanya TIDAK ADA di daftar di bawah ini dan dicek §27c.
+_nf_frozen = _nt_no_diff(
+    [
+        "app/src/main/java/animelovers/rebornhd/util/KillSwitch.kt",
+        "app/src/main/java/animelovers/rebornhd/util/KillSwitchLogic.kt",
+        "app/src/main/java/animelovers/rebornhd/data/auth",
+        "app/src/main/java/animelovers/rebornhd/ui/player",
+        "app/src/main/java/animelovers/rebornhd/ui/episode/LainnyaActivity.kt",
+        "app/src/main/java/animelovers/rebornhd/ui/settings/SettingActivity.kt",
+        "app/src/main/java/animelovers/rebornhd/ui/main/MainActivity.kt",
+        "app/src/main/java/animelovers/rebornhd/ui/splash/SplashActivity.kt",
+        "app/src/main/java/animelovers/rebornhd/ui/adapter/AnimeAdapters.kt",
+        "app/src/main/java/animelovers/rebornhd/data/repo/SamehadakuRepository.kt",
+        "app/src/main/java/animelovers/rebornhd/data/model/SamehadakuModels.kt",
+    ],
+)
+if _nf_frozen is False:
+    errors.append(
+        "File beku berubah terhadap basis ff13f47 — KillSwitch / auth / "
+        "player / Lainnya / Setting / Main / Splash / "
+        "AnimeAdapters / Samehadaku TIDAK BOLEH disentuh di v2.0.15 "
+        "(PRD §26e)"
+    )
+elif _nf_frozen is None:
+    warnings.append(
+        "verify.py §26e: git diff gagal — tidak bisa memastikan file beku "
+        "tidak berubah"
+    )
+# DetailActivity.kt + EpisodeActivity.kt (dibuka R3-3, dialog saja):
+# gerbang saklar WAJIB tetap ada di openPlayer dan dialog WAJIB dipakai.
+for _nf_act_name, _nf_act_path in (
+    ("DetailActivity", JAVA / "animelovers" / "rebornhd" / "ui" / "detail" / "DetailActivity.kt"),
+    ("EpisodeActivity", JAVA / "animelovers" / "rebornhd" / "ui" / "episode" / "EpisodeActivity.kt"),
+):
+    _nf_act = _nf_act_path.read_text(encoding="utf-8")
+    if "KillSwitch.isDead()" not in _nf_act:
+        errors.append(
+            f"{_nf_act_name}.kt: gerbang KillSwitch.isDead() wajib tetap ada "
+            "di openPlayer (dialog R3-3 tidak boleh menggantikan saklar — "
+            "PRD §27c)"
+        )
+    if "EpisodeModeDialog" not in _nf_act:
+        errors.append(
+            f"{_nf_act_name}.kt: openPlayer wajib membuka EpisodeModeDialog "
+            "(dialog episode R3-3 — PRD §27c)"
+        )
+# AnimeloversApp.kt — SATU pengecualian: hanya baris wiring transport
+# + base URL (+ komentar penjelasnya). Baris kode yang berubah (bukan
+# komentar/baris kosong) wajib mengandung kata kunci wiring dan
+# jumlahnya kecil.
+if "AnimekompiTransport(" not in _app_kt:
+    errors.append(
+        "AnimeloversApp.kt: konstruksi AnimekompiTransport(...) wajib ada "
+        "— wiring transport baru (v2.0.15 §26e)"
+    )
+try:
+    _nf_ad = subprocess.run(
+        ["git", "-C", str(ROOT), "diff", "ff13f47", "--",
+         "app/src/main/java/animelovers/rebornhd/AnimeloversApp.kt"],
+        capture_output=True, text=True, timeout=15,
+    )
+    if _nf_ad.returncode != 0:
+        warnings.append(
+            "verify.py §26e: git diff AnimeloversApp.kt gagal — tidak bisa "
+            "memastikan wiring hanya baris transport"
+        )
+    else:
+        _nf_wiring_keys = (
+            "AnimekompiTransport", "SankaWebTransport",
+            "ANIMEKOMPI_BASE_URL", "SANKA_BASE_URL", "SankaTransport",
+        )
+        _nf_code_lines = []
+        for _nf_line in _nf_ad.stdout.splitlines():
+            if not _nf_line.startswith(("+", "-")) or _nf_line.startswith(("+++", "---")):
+                continue
+            _nf_body = _nf_line[1:].strip()
+            if not _nf_body:
+                continue
+            if _nf_body.startswith(("*", "//", "/*", "*/")):
+                continue
+            _nf_code_lines.append(_nf_body)
+        _nf_bad = [
+            line for line in _nf_code_lines
+            if not any(key in line for key in _nf_wiring_keys)
+            # Baris "this," = argumen Context konstruktor lama yang
+            # dihapus bersama konstruktornya (bukan logika baru).
+            and line != "this,"
+        ]
+        if _nf_bad:
+            errors.append(
+                "AnimeloversApp.kt: diff vs ff13f47 mengandung baris kode "
+                "di luar wiring transport "
+                f"({_nf_bad[:3]} — v2.0.15 §26e)"
+            )
+        if len(_nf_code_lines) > 12:
+            errors.append(
+                "AnimeloversApp.kt: baris kode yang berubah vs ff13f47 "
+                f"terlalu banyak ({len(_nf_code_lines)} > 12) — hanya "
+                "wiring transport yang diizinkan (v2.0.15 §26e)"
+            )
+except Exception:
+    warnings.append(
+        "verify.py §26e: git tidak bisa dijalankan — tidak bisa memastikan "
+        "wiring AnimeloversApp.kt hanya baris transport"
+    )
+try:
+    _nf_ls = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "--", "app/google-services.json"],
+        capture_output=True, text=True, timeout=15,
+    )
+    if _nf_ls.returncode == 0 and _nf_ls.stdout.strip():
+        errors.append(
+            "app/google-services.json TERINDEKS git — hapus dari index "
+            "(re-assert v2.0.15 §26e)"
+        )
+    elif _nf_ls.returncode != 0:
+        warnings.append("verify.py §26e: git ls-files gagal — tidak bisa memastikan google-services.json tidak terindeks")
+except Exception:
+    warnings.append("verify.py §26e: git tidak bisa dijalankan — tidak bisa memastikan google-services.json tidak terindeks")
+
+# 26f. Ukuran APK rilis ≤ 8.000.000 byte — DIUKUR DEPLOY dari artefak
+#      Release CI (android-release.yml), BUKAN oleh verify.py dan BUKAN
+#      dari debug.apk. Target "1 MB" TIDAK ADA di gate mana pun.
+#      Blok ini hanya mencatat aturannya supaya tidak ada yang mengira
+#      verify.py sudah mengukur APK.
+print(
+    "CATATAN §26f: ukuran APK rilis (≤ 8.000.000 byte) diukur Deploy dari "
+    "artefak CI sebelum tag Release dibuat — bukan oleh verify.py."
+)
+
+# 27. Gerbang Revisi 3 (v2.0.15 R3-1…R3-4) — PRD REVISI 5.
+#     27a hari dinamis (SCH-65…70), 27b film (fixture + R32),
+#     27c dialog episode, 27d donghua total (R34), 27e frasa terlarang.
+_uji_src = ROOT.parent / "tasks" / "uji" / "src"
+_uji_fixtures = ROOT.parent / "tasks" / "uji" / "fixtures"
+
+# 27a. Tes hari dinamis wajib ada di TestSchedule.kt (SCH-65…70),
+#      dan SCH-61 wajib memakai ekspektasi baru (mulai hari ini Rabu —
+#      BUKAN Senin→Minggu tetap).
+_test_schedule = (_uji_src / "TestSchedule.kt").read_text(encoding="utf-8")
+for _sch in ("SCH-65", "SCH-66", "SCH-67", "SCH-68", "SCH-69", "SCH-70"):
+    if _sch not in _test_schedule:
+        errors.append(
+            f"TestSchedule.kt: {_sch} wajib ada — tes hari dinamis R3-1 "
+            "(PRD §27a)"
+        )
+if "SCH-61 7 section Senin-Minggu berurutan" in _test_schedule:
+    errors.append(
+        "TestSchedule.kt: SCH-61 masih memakai ekspektasi lama "
+        "(Senin→Minggu tetap) — ganti ke urutan mulai hari ini "
+        "(R3-1, PRD §27a)"
+    )
+if "SCH-61 7 section mulai hari ini Rabu" not in _test_schedule:
+    errors.append(
+        "TestSchedule.kt: SCH-61 wajib memakai ekspektasi baru (mulai "
+        "hari ini — R3-1, PRD §27a)"
+    )
+
+# 27b. Fixture film wajib ada (7 judul + Film Red + live action,
+#      tanpa token live) + tes R32 wajib ada di TestMultiSource.kt.
+for _film_fx in (
+    "v11_film_conan29_episode.json",
+    "v11_film_slime2_episode.json",
+    "v11_film_sao_episode.json",
+    "v11_film_gintama3_episode.json",
+    "v11_film_kimi_episode.json",
+    "v11_film_totoro_episode.json",
+    "v11_film_btth_episode.json",
+    "v11_film_red_anime.json",
+    "v11_film_red_episode.json",
+    "v11_liveaction_another_anime.json",
+    "v11_liveaction_another_episode.json",
+):
+    _film_path = _uji_fixtures / _film_fx
+    if not _film_path.exists():
+        errors.append(
+            f"tasks/uji/fixtures/{_film_fx} wajib ada — fixture film "
+            "R3-2 (PRD §27b)"
+        )
+    elif "token=" in _film_path.read_text(encoding="utf-8"):
+        errors.append(
+            f"tasks/uji/fixtures/{_film_fx} mengandung nilai token live — "
+            "ganti dengan REDACTED (H-1, PRD §27b)"
+        )
+_test_multisource = (_uji_src / "TestMultiSource.kt").read_text(encoding="utf-8")
+for _r32 in ("R32-1", "R32-2", "R32-3", "R32-4", "R32-5", "R32-6", "R32-7",
+             "R32-8", "R32-9", "R32-10", "R32-11"):
+    if _r32 not in _test_multisource:
+        errors.append(
+            f"TestMultiSource.kt: {_r32} wajib ada — tes film R3-2 "
+            "(PRD §27b)"
+        )
+
+# 27c. Dialog episode: string + layout + file dialog wajib ada;
+#      keduanya (Detail/Episode) wajib memakai dialog (dicek juga §26e).
+for _s in ("pilih_mode_judul", "streaming", "unduhan_tidak_tersedia"):
+    if f'name="{_s}"' not in _strings_xml:
+        errors.append(
+            f'strings.xml: string "{_s}" wajib ada — dialog episode '
+            "R3-3 (PRD §27c)"
+        )
+if not (RES / "layout" / "dialog_episode_mode.xml").exists():
+    errors.append(
+        "res/layout/dialog_episode_mode.xml wajib ada — dialog episode "
+        "R3-3 (PRD §27c)"
+    )
+if not (
+    JAVA / "animelovers" / "rebornhd" / "ui" / "episode" / "EpisodeModeDialog.kt"
+).exists():
+    errors.append(
+        "ui/episode/EpisodeModeDialog.kt wajib ada — dialog episode "
+        "R3-3 (PRD §27c)"
+    )
+
+# 27d. Donghua total: tes R34 wajib ada di TestSanka.kt; kolam
+#      allAnime + indeks donghua wajib ada di SankaRepository.kt.
+_test_sanka = (_uji_src / "TestSanka.kt").read_text(encoding="utf-8")
+for _r34 in ("R34-1", "R34-2", "R34-3", "R34-4", "R34-5", "R34-6"):
+    if _r34 not in _test_sanka:
+        errors.append(
+            f"TestSanka.kt: {_r34} wajib ada — tes donghua R3-4 "
+            "(PRD §27d)"
+        )
+_sanka_repo = (
+    JAVA / "animelovers" / "rebornhd" / "data" / "repo" / "SankaRepository.kt"
+).read_text(encoding="utf-8")
+for _r34_sym in (
+    "allAnime", "donghuaIndexSlugs", "syncDonghuaIndex",
+    "DONGHUA_INDEX_FILE_NAME", "launchDonghuaIndexSyncOnce",
+):
+    if _r34_sym not in _sanka_repo:
+        errors.append(
+            f"SankaRepository.kt: {_r34_sym} wajib ada — penyaring "
+            "donghua R3-4 (PRD §27d)"
+        )
+if "home.popular" in _sanka_repo:
+    # home.popular BOLEH tetap ada (dipakai tampilan Terlaris) — tapi
+    # TIDAK BOLEH lagi dipakai sebagai kolam penyaring. Cek baris KODE
+    # saja (komentar R3-4a yang menjelaskan bug lama dikecualikan).
+    _sanka_repo_pool = _sanka_repo[_sanka_repo.find("fun visibleScheduleItems"):]
+    _sanka_repo_pool_code = "\n".join(
+        _line for _line in _sanka_repo_pool[:4000].splitlines()
+        if not _line.strip().startswith("//")
+    )
+    if "home.popular" in _sanka_repo_pool_code:
+        errors.append(
+            "SankaRepository.kt: kolam penyaring TIDAK BOLEH lagi memakai "
+            "home.popular — pakai allAnime (bug R3-4a, PRD §27d)"
+        )
+
+# 27e. Frasa terlarang (re-assert): "Video tidak tersedia" dan
+#      "Putar lewat website" TIDAK BOLEH ada di baris kode maupun
+#      nilai string. Komentar sejarah penghapusan DIKECUALIKAN — pakai
+#      pola yang sama seperti cek v2.0.11 di atas (_ks_code_text +
+#      _ks_xml_values), bukan teks mentah.
+for _banned in ("Video tidak tersedia", "Putar lewat website"):
+    if _banned in _ks_code_text or _banned in _ks_xml_values:
+        errors.append(
+            f'Frasa terlarang "{_banned}" ditemukan di kode/nilai string — '
+            "DILARANG selamanya (PRD §27e)"
         )
 
 # ---------- Laporan ----------

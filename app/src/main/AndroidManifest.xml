@@ -53,6 +53,13 @@
             android:name=".ui.episode.LainnyaActivity"
             android:label="@string/app_name" />
 
+        <!-- v2.0.14: halaman Jadwal Tayang (dibuka dari "Lainnya"
+             section Jadwal di Beranda). Satu-satunya perubahan
+             manifest versi ini — tanpa permission baru. -->
+        <activity
+            android:name=".ui.schedule.JadwalActivity"
+            android:label="@string/app_name" />
+
         <activity
             android:name=".ui.player.VideoPlayActivity"
             android:configChanges="screenSize|orientation|keyboardHidden"

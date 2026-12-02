@@ -9,6 +9,7 @@ import animelovers.rebornhd.R
 import animelovers.rebornhd.app
 import animelovers.rebornhd.data.api.RateLimitException
 import animelovers.rebornhd.data.model.SankaDetail
+import animelovers.rebornhd.data.repo.PlayerRepository
 import animelovers.rebornhd.data.repo.SankaRepository
 import animelovers.rebornhd.databinding.ActivityEpisodeBinding
 import animelovers.rebornhd.ui.BaseActivity
@@ -157,9 +158,44 @@ class EpisodeActivity : BaseActivity() {
             toast(getString(R.string.gagal_memutar, episode))
             return
         }
-        VideoPlayActivity.start(
-            this, animeSlug, animeTitle, animePoster, episode, episodeSlug,
-            isMovie = detail?.type == "Movie"
-        )
+        // R3-3: ketuk episode → dialog pilih mode dulu (bukan langsung
+        // play). Gerbang saklar sudah dicek di atas.
+        showEpisodeModeDialog(episode, episodeSlug)
+    }
+
+    /**
+     * Dialog pilih mode (R3-3) — Streaming / Download / Batal.
+     * Cari tahu dulu apakah episode ini punya file unduhan langsung
+     * (Pixeldrain) — tombol Download hanya tampil bila ada.
+     */
+    private fun showEpisodeModeDialog(episode: Int, episodeSlug: String) {
+        lifecycleScope.launch {
+            // L-1 (Cari Bug): dialog JANGAN hilang bila pre-fetch /episode
+            // gagal — dialog TETAP tampil dengan tombol Download
+            // disembunyikan + catatan (downloadUrl null). Toast error
+            // tetap ditampilkan sebagai sinyal, tapi bukan satu-satunya
+            // yang terjadi (dulu: toast + return = dialog tidak muncul).
+            val downloadUrl: String? = try {
+                val data = app().sankaRepository.episode(episodeSlug)
+                PlayerRepository.buildCandidates(data, emptyMap()).downloadUrl
+            } catch (e: RateLimitException) {
+                toast(getString(R.string.terlalu_banyak_permintaan))
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toastSankaError(e)
+                null
+            }
+            EpisodeModeDialog.show(
+                this@EpisodeActivity, animeTitle, episode, downloadUrl,
+                alertTheme()
+            ) {
+                VideoPlayActivity.start(
+                    this@EpisodeActivity, animeSlug, animeTitle, animePoster,
+                    episode, episodeSlug, isMovie = detail?.type == "Movie"
+                )
+            }
+        }
     }
 }

@@ -3,26 +3,26 @@ package animelovers.rebornhd.util
 /**
  * Konstanta global. Satu tempat untuk semua nilai yang dipakai lintas layar.
  *
- * v2 (Sanka): VidCloud + MegaPlay + backend kecil sudah dihapus.
- * Satu-satunya sumber konten adalah API Sanka Vollerei (Animekompi).
+ * v2.0.15: satu-satunya sumber konten adalah API Animekompi v11 langsung
+ * (tanpa perantara Sanka). Transport OkHttp polos (AnimekompiTransport)
+ * menggantikan WebView tersembunyi v2.0.2–v2.0.14.
  */
 object Constants {
-    /** API Sanka Vollerei (sumber Animekompi). */
-    const val SANKA_BASE_URL = "https://www.sankavollerei.web.id/"
+    /** API Animekompi v11 (sumber konten langsung, v2.0.15). */
+    const val ANIMEKOMPI_BASE_URL = "https://v11.animekompi.sbs/"
 
-    // Batas waktu satu request Sanka (alasan sama seperti v1: koneksi seluler
-    // Faygo terukur 1,1–3,4 KB/dtk; JSON home ~273 KB butuh puluhan detik
+    // Batas waktu satu request (alasan sama seperti v1: koneksi seluler
+    // Faygo terukur 1,1–3,4 KB/dtk; JSON home ~105 KB butuh puluhan detik
     // di jaringan lambat — jangan terlalu pendek). Dipakai transport
-    // WebView sebagai timeout manual (WebView tidak punya timeout bawaan).
-    // Timeout connect terpisah TIDAK ADA di WebView (tidak ada fase
-    // connect seperti OkHttp) — konstanta itu dihapus di v2.0.2.
+    // OkHttp sebagai read timeout (connect timeout terpisah 15 dtk di
+    // AnimekompiTransport).
     const val SANKA_READ_TIMEOUT_S = 30L
 
     /**
-     * Jeda minimum antar request Sanka (ms) — 1.400 ms ≈ 42 request/menit,
+     * Jeda minimum antar request (ms) — 1.400 ms ≈ 42 request/menit,
      * di bawah batas 45/menit yang terukur di riset. 3 pelanggaran = BAN
      * PERMANEN — jangan pernah mengecilkan angka ini (lihat
-     * SankaWebTransport).
+     * AnimekompiTransport).
      */
     const val SANKA_MIN_INTERVAL_MS = 1_400L
 

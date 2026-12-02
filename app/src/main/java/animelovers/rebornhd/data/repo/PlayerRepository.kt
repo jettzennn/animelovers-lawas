@@ -5,6 +5,13 @@ import animelovers.rebornhd.data.model.PlayableKind
 import animelovers.rebornhd.data.model.PlayableSource
 import animelovers.rebornhd.data.model.SankaEpisodeData
 import animelovers.rebornhd.data.model.SankaEpisodeListItem
+import animelovers.rebornhd.data.repo.extract.FiledonExtractor
+import animelovers.rebornhd.data.repo.extract.FilmExtractors
+import animelovers.rebornhd.data.repo.extract.FilmHost
+import animelovers.rebornhd.data.repo.extract.GdrivePlayerExtractor
+import animelovers.rebornhd.data.repo.extract.Mp4UploadExtractor
+import animelovers.rebornhd.data.repo.extract.VidHideExtractor
+import animelovers.rebornhd.data.repo.extract.Vip69Extractor
 import animelovers.rebornhd.util.Constants
 import animelovers.rebornhd.util.DiagError
 import animelovers.rebornhd.util.DiagLog
@@ -115,7 +122,7 @@ object HttpFailFast {
  *  2. ok.ru ekstraksi dari URL embed Animekompi (tier hd → sd).
  *  3. Samehadaku episode → Blogger ekstrak (itag 22 → 18).
  *  4. Gagal jujur — toast + keluar, seperti asli (v2.0.8 item 5,
- *     D-web: opsi "Putar lewat website?" + jalur pemutar website
+ *     D-web: opsi putar di luar aplikasi + jalur pemutar website
  *     DIHAPUS).
  *
  * Tiap lapis WAJIB mencoba mengambil file-nya dulu (ekstraksi) supaya
@@ -150,7 +157,7 @@ class PlayerRepository(
 
     /**
      * Client fetch halaman embed ok.ru (lapis 2) — timeout sama seperti
-     * bloggerClient (15/30 dtk). UA browser + Referer Sanka dipasang
+     * bloggerClient (15/30 dtk). UA browser + Referer Animekompi dipasang
      * per request (riset embed-only: halaman ok.ru diambil dengan UA
      * Chrome Android + Referer halaman episode).
      */
@@ -159,8 +166,37 @@ class PlayerRepository(
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
+    /**
+     * Client fetch halaman embed film (R3-2) — timeout sama (15/30 dtk).
+     * followRedirects DIBIARKAN aktif (default OkHttp): shortener
+     * (short.ink / short.icu) HANYA redirect — URL akhir dibaca dari
+     * response.request.url lalu di-dispatch ke extractor host tujuan.
+     * UA browser + Referer Animekompi dipasang per request (semua probe
+     * riset memakai header itu).
+     */
+    private val filmClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
     suspend fun resolve(episodeSlug: String): EpisodeSources {
-        val episode = sankaRepository.episode(episodeSlug)
+        val episode = sankaRepository.episode(episodeSlug).let { ep ->
+            // (0) Mirror (GET api/episodes/{slug}/mirrors) — best-effort:
+            // daftar mirror menduplikasi sources[] (URL yang sama — 5
+            // mirror = 5 sumber yang sama), jadi kegagalan endpoint ini
+            // TIDAK BOLEH menggagalkan pemutaran (termasuk 429 — mirror
+            // bukan jalur utama). Bila berhasil, gabung ke episode supaya
+            // buildCandidates + bloggerIframeUrl/okRuEmbedUrl bisa memakai
+            // URL dari mirrors juga.
+            val mirrors = try {
+                sankaRepository.episodeMirrors(episodeSlug)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+            if (mirrors.isEmpty()) ep else ep.copy(mirrors = mirrors)
+        }
 
         // (1) Blogger hasil ekstrak itag 22 (720p) → 18 (360p) — LAZY (#6):
         // bila kandidat prioritas lebih tinggi (direct/token) sudah ada,
@@ -238,6 +274,30 @@ class PlayerRepository(
             }
         }
 
+        // (4) Film (R3-2) — MALAS seperti lapis 2–3: hanya bila lapis 1–3
+        // kosong (film tanpa Pixeldrain/token/Blogger/ok.ru/Samehadaku).
+        // Tiap embed di sources[]/mirrors[] di-fetch sekali dan
+        // di-dispatch per host (gdriveplayer / VidHide / vip69 /
+        // mp4upload / filedon / shortener → host tujuan). Host tak
+        // dikenal (helvid / vectorx / abyssplayer / gdplayer /
+        // novaplayer / berkasdrive) TIDAK di-fetch — tetap 0 kandidat
+        // untuk sumber itu, tanpa error. ok.ru TIDAK diulang di sini
+        // (sudah dicoba lapis 2, termasuk fallback manifest HLS).
+        val hasLayer3 = samehadakuCandidates.isNotEmpty()
+        val filmCandidates: List<PlayableSource> = if (hasLayer1 || hasLayer2 || hasLayer3) {
+            emptyList()
+        } else {
+            // M-5: JANGAN runCatching di sini — ia menelan
+            // CancellationException. Lempar ulang pembatalan.
+            try {
+                fetchFilmCandidates(episode)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+
         // v2.0.10 item 3 + 8: susun kandidat DULU, lalu catat dari daftar
         // AKHIR (bukan dari URL mentah per lapis). Dulu baris ini menulis
         // "4 kandidat" untuk ok.ru (4 URL tier mentah: hd/sd/full/…) padahal
@@ -245,7 +305,7 @@ class PlayerRepository(
         // di player menulis 1. Slug episode juga dicatat — dulu log resolve
         // tidak pernah menyebut slug, sehingga "Episode 1" One Piece yang
         // salah memutar Episode Spesial terlihat "sempurna" di log.
-        val sources = buildCandidates(episode, bloggerUrls, okRuUrls, samehadakuCandidates)
+        val sources = buildCandidates(episode, bloggerUrls, okRuUrls, samehadakuCandidates, filmCandidates)
         diagLogger?.info(
             DiagLog.TAG_REPO,
             formatResolveLog(episode.episodeNumber, episodeSlug, sources.candidates)
@@ -388,6 +448,213 @@ class PlayerRepository(
         return result
     }
 
+    /**
+     * Ambil kandidat film (R3-2, lapis 4 — dipanggil resolve() hanya bila
+     * lapis 1–3 kosong): tiap URL embed di sources[]/mirrors[] di-fetch
+     * sekali, di-dispatch ke extractor host-nya. Urutan kandidat mengikuti
+     * urutan sumber di API (720p dulu, lalu 480p). Satu sumber gagal
+     * (jaringan / 404 / video mati / pola tidak cocok) → dilewati diam-diam,
+     * lanjut ke sumber berikut (bukan error). Host UNKNOWN tidak pernah
+     * di-fetch. Duplikat URL (sumber yang sama di sources + mirrors)
+     * hanya diambil sekali.
+     */
+    suspend fun fetchFilmCandidates(episode: SankaEpisodeData): List<PlayableSource> {
+        val t0 = System.currentTimeMillis()
+        val result = mutableListOf<PlayableSource>()
+        val seen = mutableSetOf<String>()
+        val embeds = episode.sources.orEmpty().map { it.url to it.label } +
+            episode.mirrors.orEmpty().map { it.url to it.quality }
+        for ((rawUrl, label) in embeds) {
+            val url = FilmExtractors.normalizeEmbedUrl(rawUrl) ?: continue
+            // M-5: JANGAN runCatching di sini — ia menelan
+            // CancellationException. Lempar ulang pembatalan.
+            val candidate = try {
+                fetchFilmCandidate(url, label)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            } ?: continue
+            if (candidate.url !in seen) {
+                seen += candidate.url
+                result += candidate
+            }
+        }
+        diagLogger?.info(
+            DiagLog.TAG_REPO,
+            "Ep ${episode.episodeNumber}: film → ${result.size} kandidat " +
+                "(${System.currentTimeMillis() - t0}ms)"
+        )
+        return result
+    }
+
+    /**
+     * Dispatch satu URL embed film ke extractor host-nya (R3-2).
+     * Shortener → ikuti redirect (OkHttp followRedirects) lalu dispatch
+     * ulang ke host akhir (maksimal 1 rantai ulang — redirect berantai
+     * yang berakhir di shortener lagi tidak diikuti). ok.ru TIDAK
+     * ditangani di sini (sudah dicoba lapis 2, termasuk fallback
+     * manifest HLS — mengulang berarti fetch halaman yang sama 2×).
+     * Null = tidak ada kandidat dari URL ini (host tak dikenal / fetch
+     * gagal / pola tidak cocok / video mati).
+     */
+    private suspend fun fetchFilmCandidate(
+        embedUrl: String,
+        sourceLabel: String?
+    ): PlayableSource? {
+        return when (FilmExtractors.hostOf(embedUrl)) {
+            FilmHost.GDRIVEPLAYER -> fetchGdrivePlayerCandidate(embedUrl, sourceLabel)
+            FilmHost.VIDHIDE -> fetchVidHideCandidate(embedUrl)
+            FilmHost.VIP69 -> fetchVip69Candidate(embedUrl)
+            FilmHost.MP4UPLOAD -> fetchMp4UploadCandidate(embedUrl, sourceLabel)
+            FilmHost.FILEDON -> fetchFiledonCandidate(embedUrl, sourceLabel)
+            FilmHost.SHORTENER -> fetchShortenedCandidate(embedUrl, sourceLabel)
+            FilmHost.OKRU, FilmHost.UNKNOWN -> null
+        }
+    }
+
+    /**
+     * Shortener (short.ink / short.icu): GET sekali (redirect HTTP
+     * diikuti OkHttp) → URL akhir dari response.request.url → dispatch
+     * ulang ke extractor host tujuan dengan HTML yang SUDAH diambil
+     * (tanpa fetch kedua). Bila tujuan akhirnya shortener lagi / host
+     * tak dikenal / bukan 200 → null (0 kandidat — jangan dipaksakan).
+     */
+    private suspend fun fetchShortenedCandidate(
+        shortUrl: String,
+        sourceLabel: String?
+    ): PlayableSource? {
+        val (finalUrl, html) = fetchFilmPage(shortUrl) ?: return null
+        if (FilmExtractors.hostOf(finalUrl) == FilmHost.SHORTENER) return null
+        // Label kualitas diwariskan dari entri shortener di API
+        // ("720p [1]" dst.) — halaman tujuan tidak menyatakannya.
+        return parseFilmPage(finalUrl, html, sourceLabel = sourceLabel)
+    }
+
+    /**
+     * Parse HTML halaman embed yang SUDAH diambil, menurut host URL
+     * akhirnya. Dipakai shortener (HTML dari redirect) + tiap fetch
+     * per host di bawah (HTML dari GET langsung). Null = tidak ada
+     * kandidat dari halaman ini.
+     */
+    private fun parseFilmPage(
+        finalUrl: String,
+        html: String,
+        sourceLabel: String?
+    ): PlayableSource? {
+        return when (FilmExtractors.hostOf(finalUrl)) {
+            FilmHost.GDRIVEPLAYER -> {
+                val r = GdrivePlayerExtractor.extract(html) ?: return null
+                PlayableSource(
+                    r.hlsUrl,
+                    PlayableKind.GDRIVEPLAYER_HLS,
+                    FilmExtractors.qualityLabel(sourceLabel, "480p")
+                )
+            }
+            FilmHost.VIDHIDE -> {
+                val r = VidHideExtractor.extractHls(html) ?: return null
+                PlayableSource(r.url, PlayableKind.VIDHIDE_HLS, r.qualityLabel)
+            }
+            FilmHost.VIP69 -> {
+                val r = Vip69Extractor.extractMp4(html) ?: return null
+                PlayableSource(r.url, PlayableKind.VIP69_720, r.qualityLabel)
+            }
+            FilmHost.MP4UPLOAD -> {
+                val url = Mp4UploadExtractor.extractMp4(html) ?: return null
+                PlayableSource(
+                    url,
+                    PlayableKind.MP4UPLOAD_MP4,
+                    FilmExtractors.qualityLabel(sourceLabel, "480p")
+                )
+            }
+            FilmHost.FILEDON -> {
+                val url = FiledonExtractor.extractHls(html) ?: return null
+                PlayableSource(
+                    url,
+                    PlayableKind.FILEDON_HLS,
+                    FilmExtractors.qualityLabel(sourceLabel, "480p")
+                )
+            }
+            FilmHost.OKRU, FilmHost.SHORTENER, FilmHost.UNKNOWN -> null
+        }
+    }
+
+    /**
+     * GET satu halaman embed film (UA browser + Referer Animekompi —
+     * sama seperti probe riset). Mengembalikan (URL akhir setelah
+     * redirect, HTML) atau null bila bukan 200 / tanpa body. Dipakai
+     * semua fetch film di bawah + shortener.
+     */
+    private suspend fun fetchFilmPage(embedUrl: String): Pair<String, String>? {
+        return withContext(Dispatchers.IO) {
+            val request = Request.Builder().url(embedUrl)
+                .header("User-Agent", OKRU_USER_AGENT)
+                .header("Referer", Constants.ANIMEKOMPI_BASE_URL)
+                .build()
+            filmClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val html = response.body?.string() ?: return@withContext null
+                response.request.url.toString() to html
+            }
+        }
+    }
+
+    private suspend fun fetchGdrivePlayerCandidate(
+        embedUrl: String,
+        sourceLabel: String?
+    ): PlayableSource? {
+        val (_, html) = fetchFilmPage(embedUrl) ?: return null
+        val r = GdrivePlayerExtractor.extract(html) ?: return null
+        // DLURL hasil parse TIDAK dipakai untuk unduhan (terverifikasi
+        // 400 "bad id" — lihat GdrivePlayerExtractor). HLS-nya yang
+        // dipakai sebagai kandidat putar.
+        return PlayableSource(
+            r.hlsUrl,
+            PlayableKind.GDRIVEPLAYER_HLS,
+            FilmExtractors.qualityLabel(sourceLabel, "480p")
+        )
+    }
+
+    private suspend fun fetchVidHideCandidate(embedUrl: String): PlayableSource? {
+        val (_, html) = fetchFilmPage(embedUrl) ?: return null
+        // 404 sudah ditangani fetchFilmPage (bukan 200 → null); teks
+        // "expired or has been deleted" ditangani VidHideExtractor.
+        val r = VidHideExtractor.extractHls(html) ?: return null
+        return PlayableSource(r.url, PlayableKind.VIDHIDE_HLS, r.qualityLabel)
+    }
+
+    private suspend fun fetchVip69Candidate(embedUrl: String): PlayableSource? {
+        val (_, html) = fetchFilmPage(embedUrl) ?: return null
+        val r = Vip69Extractor.extractMp4(html) ?: return null
+        return PlayableSource(r.url, PlayableKind.VIP69_720, r.qualityLabel)
+    }
+
+    private suspend fun fetchMp4UploadCandidate(
+        embedUrl: String,
+        sourceLabel: String?
+    ): PlayableSource? {
+        val (_, html) = fetchFilmPage(embedUrl) ?: return null
+        val url = Mp4UploadExtractor.extractMp4(html) ?: return null
+        return PlayableSource(
+            url,
+            PlayableKind.MP4UPLOAD_MP4,
+            FilmExtractors.qualityLabel(sourceLabel, "480p")
+        )
+    }
+
+    private suspend fun fetchFiledonCandidate(
+        embedUrl: String,
+        sourceLabel: String?
+    ): PlayableSource? {
+        val (_, html) = fetchFilmPage(embedUrl) ?: return null
+        val url = FiledonExtractor.extractHls(html) ?: return null
+        return PlayableSource(
+            url,
+            PlayableKind.FILEDON_HLS,
+            FilmExtractors.qualityLabel(sourceLabel, "480p")
+        )
+    }
+
     /** Awalan "Ep <n>: " untuk baris log lazy — kosong bila nomor tidak
      *  diketahui (0, dari pemanggil lama / harness). */
     private fun epPrefix(episodeNumber: Int): String =
@@ -395,7 +662,14 @@ class PlayerRepository(
 
     /** Ada kandidat di atas Blogger (direct 720p atau token 720p)? */
     private fun hasDirectOrToken(episode: SankaEpisodeData): Boolean {
-        val hasDirect = episode.sources.orEmpty().any { item -> isPixeldrain(item.url) }
+        // v2.0.15: Pixeldrain v11 berupa HALAMAN /u/ (bukan file
+        // /api/file/) — halaman itu tetap dihitung direct karena
+        // ditulis ulang ke file oleh buildCandidates.
+        val hasDirect = episode.sources.orEmpty().any { item ->
+            isPixeldrain(item.url) || isPixeldrainPage(item.url)
+        } || episode.mirrors.orEmpty().any { mirror ->
+            isPixeldrain(mirror.url) || isPixeldrainPage(mirror.url)
+        }
         if (hasDirect) return true
         return episode.mirrors.orEmpty().any { mirror ->
             mirror.type == "mp4" && isStreamToken(mirror.url)
@@ -409,8 +683,11 @@ class PlayerRepository(
          * Prioritas RANTAI FALLBACK (v2.0.7 item 14–16; v2.0.8 item 5):
          * (1) Pixeldrain direct 720p, (2) token Animekompi 720p,
          * (3) Blogger itag 22 → 18, (4) ok.ru tier hd → sd,
-         * (5) Samehadaku Blogger itag 22 → 18 — lalu gagal jujur
-         * (toast + keluar). Langkah (6) embed DIHAPUS (D-web).
+         * (5) Samehadaku Blogger itag 22 → 18, (6) film R3-2
+         * (gdriveplayer HLS → VidHide HLS → vip69 mp4 → mp4upload mp4
+         * → filedon HLS → shortener ke host tujuan — urutan mengikuti
+         * urutan sumber di API) — lalu gagal jujur (toast + keluar).
+         * Langkah (7) embed DIHAPUS (D-web).
          * (1b) "direct lain" DIHAPUS (L1): tidak ada host allowlist yang
          * bisa diberikan untuk kind "direct" generik — satu-satunya file
          * direct yang terverifikasi adalah Pixeldrain ("BerkasDrive" di
@@ -420,16 +697,25 @@ class PlayerRepository(
             episode: SankaEpisodeData,
             bloggerUrls: Map<Int, String>,
             okRuUrls: Map<String, String> = emptyMap(),
-            samehadakuCandidates: List<PlayableSource> = emptyList()
+            samehadakuCandidates: List<PlayableSource> = emptyList(),
+            filmCandidates: List<PlayableSource> = emptyList()
         ): EpisodeSources {
             val candidates = mutableListOf<PlayableSource>()
             var downloadUrl: String? = null
 
-            // (1) Pixeldrain direct 720p dari sources[].
-            val pixeldrain = episode.sources.orEmpty().firstOrNull { item ->
-                isPixeldrain(item.url)
-            }
-            val pixeldrainUrl = pixeldrain?.url?.takeIf { it.isNotBlank() }
+            // (1) Pixeldrain direct 720p dari sources[] lalu mirrors[]
+            // (v2.0.15: v11 mengirim Pixel HD sebagai HALAMAN /u/<id> —
+            // ditulis ulang ke /api/file/<id> oleh pixeldrainDirectUrl;
+            // bentuk /api/file/ langsung juga diterima). URL hasil tulis
+            // ulang dipakai juga sebagai URL unduhan.
+            val pixeldrainUrl = episode.sources.orEmpty().asSequence()
+                .mapNotNull { it.url?.takeIf { u -> u.isNotBlank() } }
+                .mapNotNull { pixeldrainDirectUrl(it) }
+                .firstOrNull()
+                ?: episode.mirrors.orEmpty().asSequence()
+                    .mapNotNull { it.url?.takeIf { u -> u.isNotBlank() } }
+                    .mapNotNull { pixeldrainDirectUrl(it) }
+                    .firstOrNull()
             if (pixeldrainUrl != null) {
                 candidates += PlayableSource(pixeldrainUrl, PlayableKind.DIRECT_720, "720p")
                 downloadUrl = pixeldrainUrl
@@ -463,6 +749,14 @@ class PlayerRepository(
             // (5) Samehadaku Blogger hasil ekstrak (itag 22 → 18) — lapis 3.
             candidates += samehadakuCandidates
 
+            // (6) Film hasil ekstrak per host (R3-2) — lapis 4, HANYA bila
+            // lapis 1–5 kosong (diatur pemanggil resolve(); buildCandidates
+            // sendiri hanya menyusun — param ini kosong bila tidak ada).
+            // downloadUrl TIDAK berubah di sini: unduhan film tetap
+            // Pixeldrain-only (DLURL gdriveplayer terverifikasi 400
+            // "bad id" — lihat GdrivePlayerExtractor).
+            candidates += filmCandidates
+
             return EpisodeSources(
                 candidates = candidates,
                 downloadUrl = downloadUrl,
@@ -480,9 +774,9 @@ class PlayerRepository(
         /**
          * Baris log resolve dari daftar kandidat AKHIR (v2.0.10 item 3) —
          * fungsi MURNI: "Ep <n>: resolve slug=<slug> → <total> kandidat
-         * (direct x/token y/blogger z/ok.ru w/samehadaku v)". Hitungan
-         * per lapis diambil dari jenis kandidat (bukan dari jumlah URL
-         * mentah per lapis — itu yang dulu membuat "4 kandidat" ok.ru
+         * (direct x/token y/blogger z/ok.ru w/samehadaku v/film f)".
+         * Hitungan per lapis diambil dari jenis kandidat (bukan dari jumlah
+         * URL mentah per lapis — itu yang dulu membuat "4 kandidat" ok.ru
          * padahal yang bisa diputar hanya 1).
          */
         fun formatResolveLog(
@@ -495,6 +789,7 @@ class PlayerRepository(
             var blogger = 0
             var okRu = 0
             var samehadaku = 0
+            var film = 0
             for (c in candidates) {
                 when (c.kind) {
                     PlayableKind.DIRECT_720 -> direct++
@@ -502,24 +797,31 @@ class PlayerRepository(
                     PlayableKind.BLOGGER_720, PlayableKind.BLOGGER_360 -> blogger++
                     PlayableKind.OKRU_720, PlayableKind.OKRU_360 -> okRu++
                     PlayableKind.SAMEHADAKU_720, PlayableKind.SAMEHADAKU_360 -> samehadaku++
+                    PlayableKind.GDRIVEPLAYER_HLS, PlayableKind.VIDHIDE_HLS,
+                    PlayableKind.VIP69_720, PlayableKind.MP4UPLOAD_MP4,
+                    PlayableKind.FILEDON_HLS -> film++
                 }
             }
             return "Ep $episodeNumber: resolve slug=$episodeSlug → " +
                 "${candidates.size} kandidat " +
                 "(direct $direct/token $token/blogger $blogger/" +
-                "ok.ru $okRu/samehadaku $samehadaku)"
+                "ok.ru $okRu/samehadaku $samehadaku/film $film)"
         }
 
-        /** URL embed ok.ru episode ini (sources[] / default_iframe). */
+        /** URL embed ok.ru episode ini (sources[] / mirrors[] / default_iframe). */
         private fun okRuEmbedUrl(episode: SankaEpisodeData): String? =
             episode.sources.orEmpty()
                 .firstOrNull { isOkRuEmbed(it.url) }?.url
+                ?: episode.mirrors.orEmpty()
+                    .firstOrNull { isOkRuEmbed(it.url) }?.url
                 ?: episode.defaultIframe?.takeIf { isOkRuEmbed(it) }
 
-        /** URL iframe Blogger untuk episode ini (sumber embed / default_iframe). */
+        /** URL iframe Blogger untuk episode ini (sources[] / mirrors[] / default_iframe). */
         private fun bloggerIframeUrl(episode: SankaEpisodeData): String? =
             episode.sources.orEmpty()
                 .firstOrNull { isBlogger(it.url) }?.url
+                ?: episode.mirrors.orEmpty()
+                    .firstOrNull { isBlogger(it.url) }?.url
                 ?: episode.defaultIframe?.takeIf { isBlogger(it) }
 
         /**
@@ -542,16 +844,51 @@ class PlayerRepository(
         }
 
         /**
-         * Pixeldrain direct = URL file langsung (bukan halaman daftar).
-         * Bentuk live: kind "direct", label "Pixel HD",
-         * URL https://pixeldrain.com/api/file/<id>.
-         * Halaman daftar pixeldrain.com/u/<id> (yang ada di downloads[])
-         * BUKAN file — tidak diterima di sini.
+         * Pixeldrain direct = URL file langsung.
+         * Bentuk live v11: kind "embed", label "Pixel HD",
+         * URL https://pixeldrain.com/api/file/<id> ATAU halaman
+         * https://pixeldrain.com/u/<id> (ditulis ulang ke /api/file/
+         * oleh pixeldrainDirectUrl — isPixeldrain di sini hanya
+         * menerima bentuk /api/file/ langsung).
          */
         private fun isPixeldrain(url: String?): Boolean {
             val uri = parseHttpsUrl(url) ?: return false
             if (uri.host.lowercase() != "pixeldrain.com") return false
             return uri.path?.startsWith("/api/file/") == true
+        }
+
+        /**
+         * Halaman Pixeldrain (pixeldrain.com/u/<id>) — bentuk yang
+         * dikirim v11 untuk Pixel HD. BUKAN file langsung, tapi bisa
+         * ditulis ulang ke file (lihat pixeldrainDirectUrl).
+         */
+        private fun isPixeldrainPage(url: String?): Boolean {
+            val uri = parseHttpsUrl(url) ?: return false
+            if (uri.host.lowercase() != "pixeldrain.com") return false
+            val id = uri.path?.removePrefix("/u/") ?: return false
+            return id.isNotBlank() && !id.contains("/")
+        }
+
+        /**
+         * Tulis ulang URL Pixeldrain menjadi URL file langsung — fungsi
+         * MURNI (tanpa jaringan, bisa diuji unit): /api/file/<id>
+         * dipakai apa adanya; /u/<id> → /api/file/<id> (terverifikasi
+         * live 2026-12-02: /api/file/<id> menjawab 200 video/mp4,
+         * 249 MB — /u/ hanyalah halaman, bukan file). URL lain → null.
+         */
+        private fun pixeldrainDirectUrl(url: String?): String? {
+            val uri = parseHttpsUrl(url) ?: return null
+            if (uri.host.lowercase() != "pixeldrain.com") return null
+            val path = uri.path ?: return null
+            return when {
+                path.startsWith("/api/file/") -> url?.trim()
+                path.startsWith("/u/") -> {
+                    val id = path.removePrefix("/u/")
+                        .takeIf { it.isNotBlank() && !it.contains("/") } ?: return null
+                    "https://pixeldrain.com/api/file/$id"
+                }
+                else -> null
+            }
         }
 
         /**
@@ -578,11 +915,19 @@ class PlayerRepository(
             return uri.path?.startsWith("/videoembed/") == true
         }
 
-        /** Stream token Animekompi: https + host v10/v11.animekompi.sbs (L1). */
+        /**
+         * Stream token Animekompi: https + host v11.animekompi.sbs (L1).
+         * v2.0.15: host v10 DIHAPUS dari allowlist — host lama tidak
+         * boleh lolos validasi. Token v11 (bila ada) dikirim sebagai URL
+         * RELATIF "/api/episodes/stream/<token>" di mirrors — URL
+         * relatif DITOLAK di sini (parseHttpsUrl menuntut https absolut),
+         * jadi lapis token tetap dormant; file 720p yang sama dicapai
+         * lewat Pixeldrain.
+         */
         private fun isStreamToken(url: String?): Boolean {
             val uri = parseHttpsUrl(url) ?: return false
             val host = uri.host.lowercase()
-            return host == "v10.animekompi.sbs" || host == "v11.animekompi.sbs"
+            return host == "v11.animekompi.sbs"
         }
 
         /**
@@ -652,6 +997,62 @@ class PlayerRepository(
          * saja (`full` = 1080p — DILARANG di aplikasi ini).
          */
         fun extractOkRuUrls(html: String): Map<String, String> {
+            // 0. Bila tidak ada array videos[] (bentuk halaman v11 —
+            //    terverifikasi pada embed ok.ru BTTH Movie, 42.355 byte),
+            //    coba manifest HLS (hlsManifestUrl) sebagai fallback.
+            //    Bila videos[] ada, ia yang dipakai (tier file langsung,
+            //    berlabel kualitas); manifest hanya cadangan.
+            val videos = extractOkRuVideosArray(html)
+            if (videos.isNotEmpty()) return videos
+            val manifest = extractOkRuManifestUrl(html) ?: return emptyMap()
+            return mapOf("hd" to manifest)
+        }
+
+        /**
+         * Ekstrak URL manifest HLS ok.ru dari HTML embed — fungsi MURNI.
+         *
+         * Bentuk live v11 (BTTH Movie): `"hlsManifestUrl":"https://
+         * <host>.vkuser.net/video.m3u8?cmd=...&expires=...&srcIp=..."`,
+         * ter-encode entitas HTML (&quot;) + escape JSON (\\u0026).
+         * Host hasil ekstrak DIKUNCI ke `*.vkuser.net` (L1, sama seperti
+         * videos[]). CATATAN IP-bound (riset R3-2 §2.6): manifest ini
+         * terikat IP yang meminta halaman embed — ekstraksi WAJIB terjadi
+         * saat runtime di HP (di dalam aplikasi), bukan dari VM; URL hasil
+         * ekstraksi sandbox TIDAK boleh diuji di HP.
+         */
+        fun extractOkRuManifestUrl(html: String): String? {
+            val normalized = html
+                .replace("&quot;", "\"")
+                .replace("&#34;", "\"")
+                .replace("&#x22;", "\"")
+                .replace("&amp;", "&")
+            val raw = Regex(
+                """"hlsManifestUrl"\s*:\s*"(https://[^"]+\.m3u8[^"]*)"""
+            ).find(normalized)?.groupValues?.getOrNull(1) ?: return null
+            val url = raw
+                .replace("\\/", "/")
+                .replace("\\u0026", "&")
+                .replace("\\u003d", "=")
+                .replace("\\u003D", "=")
+                .replace("\\u002f", "/")
+                .replace("\\u002F", "/")
+            val uri = try {
+                URI(url)
+            } catch (e: Exception) {
+                return null
+            }
+            if (uri.scheme?.lowercase() != "https") return null
+            val host = uri.host?.lowercase() ?: return null
+            if (host != "vkuser.net" && !host.endsWith(".vkuser.net")) return null
+            return url
+        }
+
+        /**
+         * Parse array videos[] ok.ru (bentuk lama Sanka — tier file
+         * langsung). Dipisah dari extractOkRuUrls supaya fallback
+         * manifest di atas tetap murni + bisa diuji sendiri.
+         */
+        private fun extractOkRuVideosArray(html: String): Map<String, String> {
             // 1. Normalisasi entitas HTML supaya kedua bentuk (mentah /
             //    ter-encode) bisa dicari dengan satu pola.
             val normalized = html
@@ -751,13 +1152,13 @@ class PlayerRepository(
         /**
          * Request GET iframe Blogger (v2.0.8 item 4) — fungsi MURNI
          * supaya harness bisa memeriksa headernya tanpa OkHttp: UA
-         * browser + Referer Sanka, sama seperti fetchOkRuUrls
+         * browser + Referer Animekompi, sama seperti fetchOkRuUrls
          * (sebelumnya request polos tanpa header — tidak konsisten).
          */
         fun buildBloggerRequest(iframeUrl: String): Request =
             Request.Builder().url(iframeUrl)
                 .header("User-Agent", OKRU_USER_AGENT)
-                .header("Referer", Constants.SANKA_BASE_URL)
+                .header("Referer", Constants.ANIMEKOMPI_BASE_URL)
                 .build()
     }
 
@@ -791,7 +1192,7 @@ class PlayerRepository(
         return withContext(Dispatchers.IO) {
             val request = Request.Builder().url(embedUrl)
                 .header("User-Agent", OKRU_USER_AGENT)
-                .header("Referer", Constants.SANKA_BASE_URL)
+                .header("Referer", Constants.ANIMEKOMPI_BASE_URL)
                 .build()
             okRuClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext emptyMap<String, String>()

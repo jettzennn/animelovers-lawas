@@ -15,4 +15,11 @@
     <color name="favorite_tint">#33DDFF</color>
     <!-- Latar adaptive icon launcher (warna dasar kotak biru ikon "new", #0072bc). -->
     <color name="launcher_background">#0072bc</color>
+    <!-- Jadwal Tayang (v2.0.14): nilai PERSIS warna framework yang
+         dipakai layout — holo_blue_light #ff33b5e5 (dicek dari
+         android-34 SDK). Didefinisikan di sini supaya adapter bisa
+         mengganti warna teks tanpa merujuk android.R.color (verify.py
+         §3 hanya mengenal resource aplikasi). Revisi 1: warna
+         kedaluwarsa DIHAPUS (tidak ada lagi teks kedaluwarsa). -->
+    <color name="jadwal_countdown">#ff33b5e5</color>
 </resources>

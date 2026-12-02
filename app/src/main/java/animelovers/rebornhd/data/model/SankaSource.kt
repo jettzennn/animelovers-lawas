@@ -9,6 +9,11 @@ package animelovers.rebornhd.data.model
  *  (3) Blogger hasil ekstrak itag 22 (720p) → 18 (360p)
  *  (4) ok.ru hasil ekstrak tier hd (720p) → sd (480p) — lapis 2
  *  (5) Samehadaku Blogger hasil ekstrak itag 22 (720p) → 18 (360p) — lapis 3
+ *  (6) Film (R3-2, v2.0.15 Revisi 3): extractor per host — gdriveplayer
+ *      HLS → VidHide HLS → vip69 mp4 → mp4upload mp4 → filedon HLS →
+ *      ok.ru manifest (lapis ok.ru) → shortener (redirect → host tujuan).
+ *      Hanya bila lapis 1–5 kosong (film tanpa Pixeldrain/token/Blogger/
+ *      ok.ru/Samehadaku).
  *  Bila semua lapis gagal → gagal jujur (toast + keluar, seperti asli).
  *  v2.0.8 item 5 (D-web): kandidat embed DIHAPUS — tidak ada
  *  lagi jalur "Putar lewat website".
@@ -24,7 +29,17 @@ enum class PlayableKind {
     OKRU_720,
     OKRU_360,
     SAMEHADAKU_720,
-    SAMEHADAKU_360
+    SAMEHADAKU_360,
+    /** HLS gdriveplayer.to (R3-2) — playlist hlsplaylist.php (Kimi 480p). */
+    GDRIVEPLAYER_HLS,
+    /** HLS VidHide morencius.com / vidhidevip.com (R3-2) — master hls2/3/4. */
+    VIDHIDE_HLS,
+    /** mp4 langsung vip69.mecdn.website / Rumble CDN (R3-2) — BTTH 720p. */
+    VIP69_720,
+    /** mp4 langsung mp4upload.com (R3-2). */
+    MP4UPLOAD_MP4,
+    /** HLS filedon.co (R3-2) — media.hls_url. */
+    FILEDON_HLS
 }
 
 data class PlayableSource(

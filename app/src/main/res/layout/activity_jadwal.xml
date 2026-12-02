@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Halaman Jadwal Tayang (v2.0.14) — mengikuti pola activity_lainnya.xml:
+     Toolbar + SwipeRefreshLayout + RecyclerView vertikal (scroll utama —
+     bukan di dalam ScrollView) + TextView empty-state. TANPA tab hari. -->
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:textColor="?attr/textColor"
+    android:background="?attr/bgColor"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <androidx.appcompat.widget.Toolbar
+        android:textColor="?attr/textColor"
+        android:id="@+id/toolbar_jadwal"
+        android:background="?attr/bgColor"
+        android:layout_width="match_parent"
+        android:layout_height="45dp" />
+
+    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        android:textColor="?attr/textColor"
+        android:id="@+id/swipe_container_jadwal"
+        android:background="?attr/bgColor"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_below="@+id/toolbar_jadwal"
+        android:layout_alignParentStart="true">
+
+        <RelativeLayout
+            android:textColor="?attr/textColor"
+            android:orientation="vertical"
+            android:background="?attr/bgColor"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:textColor="?attr/textColor"
+                android:id="@+id/recycler_view_jadwal_list"
+                android:background="?attr/bgColor"
+                android:padding="8dp"
+                android:scrollbars="none"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_alignParentStart="true" />
+
+            <TextView
+                android:textSize="16sp"
+                android:textColor="?attr/textColor"
+                android:id="@+id/empty_text_jadwal"
+                android:background="?attr/bgColor"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_centerInParent="true"
+                android:text="@string/tidak_ada_anime_rilis"
+                android:visibility="gone" />
+        </RelativeLayout>
+    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+</RelativeLayout>
